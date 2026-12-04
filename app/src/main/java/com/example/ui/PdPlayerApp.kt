@@ -1,0 +1,937 @@
+package com.example.ui
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.view.WindowManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.fragment.app.FragmentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import com.example.domain.model.MediaItemModel
+import com.example.domain.model.MediaType
+import com.example.domain.model.ViewLayoutMode
+import com.example.ui.components.AddToPlaylistDialog
+import com.example.ui.components.MediaActionBottomSheet
+import com.example.ui.components.MediaInspectorDialog
+import com.example.ui.components.MiniPlayerBar
+import com.example.ui.components.RenameMediaDialog
+import com.example.ui.components.rememberVideoImageLoader
+import com.example.ui.navigation.PdRoute
+import com.example.ui.screens.AudioPlayerScreen
+import com.example.ui.screens.EqualizerScreen
+import com.example.ui.screens.FavoritesScreen
+import com.example.ui.screens.FolderDetailScreen
+import com.example.ui.screens.FoldersScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.MusicScreen
+import com.example.ui.screens.NetworkStreamScreen
+import com.example.ui.screens.PlaylistDetailScreen
+import com.example.ui.screens.PlaylistsScreen
+import com.example.ui.screens.PrivateVaultScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.TrashScreen
+import com.example.ui.screens.VaultLockedPinView
+import com.example.ui.screens.VideoPlayerScreen
+import com.example.ui.screens.VideosScreen
+import com.example.ui.screens.findComponentActivity
+import com.example.ui.theme.PdPlayerTheme
+import com.example.ui.viewmodel.PdPlayerViewModel
+
+private data class NavTab(
+    val route: PdRoute,
+    val label: String,
+    val icon: ImageVector,
+    val tag: String
+)
+
+private val MAIN_TABS = listOf(
+    NavTab(PdRoute.Home, "Home", Icons.Default.Home, "nav_home"),
+    NavTab(PdRoute.Videos, "Videos", Icons.Default.VideoLibrary, "nav_videos"),
+    NavTab(PdRoute.Music, "Music", Icons.Default.MusicNote, "nav_music"),
+    NavTab(PdRoute.Folders, "Folders", Icons.Default.Folder, "nav_folders"),
+    NavTab(PdRoute.Playlists, "Playlists", Icons.AutoMirrored.Filled.PlaylistPlay, "nav_playlists"),
+    NavTab(PdRoute.Favorites, "Favorites", Icons.Default.Favorite, "nav_favorites"),
+    NavTab(PdRoute.Settings, "Settings", Icons.Default.Settings, "nav_settings")
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PdPlayerApp(
+    viewModel: PdPlayerViewModel,
+    isInPipMode: Boolean,
+    incomingExternalUri: Uri? = null,
+    onConsumeExternalUri: () -> Unit = {},
+    onVideoPlayerActiveChanged: (Boolean) -> Unit = {}
+) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findComponentActivity() }
+    val navController = rememberNavController()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val libState by viewModel.libraryState.collectAsStateWithLifecycle()
+    val filteredVideos by viewModel.filteredVideos.collectAsStateWithLifecycle()
+    val filteredAudios by viewModel.filteredAudios.collectAsStateWithLifecycle()
+    val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+    val activePlayer by viewModel.activePlayerFlow.collectAsStateWithLifecycle()
+    val decoderTelemetry by viewModel.decoderTelemetry.collectAsStateWithLifecycle()
+    val audioCaps by viewModel.audioCapabilities.collectAsStateWithLifecycle()
+    val recentHistory by viewModel.recentHistory.collectAsStateWithLifecycle()
+    val continueWatching by viewModel.continueWatching.collectAsStateWithLifecycle()
+    val favorites by viewModel.favorites.collectAsStateWithLifecycle()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val recentlyDeleted by viewModel.recentlyDeleted.collectAsStateWithLifecycle()
+    val customEqProfiles by viewModel.customEqProfiles.collectAsStateWithLifecycle()
+    val privateItems by viewModel.privateMediaItems.collectAsStateWithLifecycle()
+    val isVaultUnlocked by viewModel.isVaultUnlocked.collectAsStateWithLifecycle()
+    val isAppUnlocked by viewModel.isAppUnlocked.collectAsStateWithLifecycle()
+    val wifiState by viewModel.wifiTransferState.collectAsStateWithLifecycle()
+    val streamHistory by viewModel.streamHistory.collectAsStateWithLifecycle()
+
+    val imageLoader = rememberVideoImageLoader()
+
+    var actionSheetItem by remember { mutableStateOf<MediaItemModel?>(null) }
+    var playlistDialogItem by remember { mutableStateOf<MediaItemModel?>(null) }
+    var playlistDialogForSelection by remember { mutableStateOf(false) }
+    var renameDialogItem by remember { mutableStateOf<MediaItemModel?>(null) }
+    var deleteConfirmItem by remember { mutableStateOf<MediaItemModel?>(null) }
+
+    // Permissions helper
+    val requiredMediaPermissions = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_AUDIO,
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+        } else {
+            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    }
+
+    fun checkMediaGranted(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        viewModel.setHasMediaPermission(checkMediaGranted())
+    }
+
+    val singleFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            viewModel.openPickedMediaUri(uri, autoPlay = true)
+            navController.navigate(PdRoute.VideoPlayer)
+        }
+    }
+
+    val safFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            viewModel.openSafFolder(treeUri)
+        }
+    }
+
+    val subtitlePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.playbackController.attachExternalSubtitle(uri)
+                .onSuccess { fmt -> viewModel.showMessage("Subtitle loaded ($fmt)") }
+                .onFailure { err -> viewModel.showMessage(err.message ?: "Unsupported subtitle") }
+        }
+    }
+
+    val deleteIntentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onSystemDeleteCompleted(result.resultCode == Activity.RESULT_OK)
+    }
+
+    LaunchedEffect(libState.pendingDeleteRequest) {
+        libState.pendingDeleteRequest?.let { (sender, _) ->
+            deleteIntentLauncher.launch(IntentSenderRequest.Builder(sender).build())
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val granted = checkMediaGranted()
+        viewModel.setHasMediaPermission(granted)
+    }
+
+    LaunchedEffect(incomingExternalUri) {
+        if (incomingExternalUri != null) {
+            viewModel.openPickedMediaUri(incomingExternalUri, autoPlay = true)
+            navController.navigate(PdRoute.VideoPlayer)
+            onConsumeExternalUri()
+        }
+    }
+
+    LaunchedEffect(libState.snackbarMessage) {
+        libState.snackbarMessage?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            viewModel.consumeMessage()
+        }
+    }
+
+    // Lock-Screen Privacy FLAG_SECURE
+    DisposableEffect(activity, prefs.privacy.lockScreenPrivacyEnabled) {
+        if (prefs.privacy.lockScreenPrivacyEnabled) {
+            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose { }
+    }
+
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentDest = backStackEntry?.destination
+    val isFullScreenPlayer = currentDest?.hasRoute<PdRoute.VideoPlayer>() == true ||
+        currentDest?.hasRoute<PdRoute.AudioPlayer>() == true
+    val isMainTabRoute = MAIN_TABS.any { tab -> currentDest?.hasRoute(tab.route::class) == true }
+
+    LaunchedEffect(currentDest) {
+        onVideoPlayerActiveChanged(currentDest?.hasRoute<PdRoute.VideoPlayer>() == true)
+    }
+
+    fun launchMediaPlayer(item: MediaItemModel, queue: List<MediaItemModel>, audioOnly: Boolean = false) {
+        viewModel.playItem(item, queue, audioOnly)
+        if (audioOnly || item.mediaType == MediaType.AUDIO) {
+            navController.navigate(PdRoute.AudioPlayer)
+        } else {
+            navController.navigate(PdRoute.VideoPlayer)
+        }
+    }
+
+    PdPlayerTheme(themeStyle = prefs.themeStyle) {
+        // App-Level PIN Lock Gate
+        if (prefs.privacy.appLockEnabled && prefs.privacy.hasPinConfigured && !isAppUnlocked) {
+            val appBiometricAvailable = remember(context) {
+                BiometricManager.from(context).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
+                    BiometricManager.BIOMETRIC_SUCCESS
+            }
+            fun launchAppBiometric() {
+                val fragActivity = context as? FragmentActivity ?: return
+                val executor = ContextCompat.getMainExecutor(context)
+                val prompt = BiometricPrompt(
+                    fragActivity,
+                    executor,
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                            viewModel.onBiometricUnlockSuccess()
+                        }
+                    }
+                )
+                val info = BiometricPrompt.PromptInfo.Builder()
+                    .setTitle("Unlock PD Player")
+                    .setSubtitle("Verify biometrics to access your media library")
+                    .setNegativeButtonText("Use PIN")
+                    .build()
+                prompt.authenticate(info)
+            }
+            Surface(modifier = Modifier.fillMaxSize()) {
+                VaultLockedPinView(
+                    biometricAvailable = appBiometricAvailable && prefs.privacy.biometricEnabled,
+                    onVerifyPin = viewModel::verifyVaultPin,
+                    onResetPinWithRecovery = viewModel::resetVaultPin,
+                    onLaunchBiometric = ::launchAppBiometric,
+                    title = "PD Player Locked"
+                )
+            }
+            return@PdPlayerTheme
+        }
+
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 600.dp && !isFullScreenPlayer
+
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (useRail && isMainTabRoute) {
+                    NavigationRail(
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                    ) {
+                        MAIN_TABS.forEach { tab ->
+                            val selected = currentDest?.hasRoute(tab.route::class) == true
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = {
+                                    navController.navigate(tab.route) {
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                label = { Text(tab.label) },
+                                modifier = Modifier.testTag(tab.tag)
+                            )
+                        }
+                    }
+                }
+
+                Scaffold(
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    topBar = {
+                        if (isMainTabRoute && !isInPipMode) {
+                            TopAppBar(
+                                title = {
+                                    Text(
+                                        text = "PD Player",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                actions = {
+                                    IconButton(onClick = { navController.navigate(PdRoute.NetworkStream) }) {
+                                        Icon(Icons.Default.Wifi, contentDescription = "LAN & Network Streams")
+                                    }
+                                    IconButton(onClick = { navController.navigate(PdRoute.PrivateVault) }) {
+                                        Icon(Icons.Default.Lock, contentDescription = "Private Vault")
+                                    }
+                                },
+                                colors = TopAppBarDefaults.topAppBarColors(
+                                    containerColor = MaterialTheme.colorScheme.background
+                                )
+                            )
+                        }
+                    },
+                    bottomBar = {
+                        if (!isFullScreenPlayer && !isInPipMode) {
+                            Column {
+                                if (playbackState.currentItem != null) {
+                                    MiniPlayerBar(
+                                        playbackState = playbackState,
+                                        onOpenPlayer = {
+                                            val item = playbackState.currentItem
+                                            if (item?.mediaType == MediaType.AUDIO || playbackState.audioOnlyMode) {
+                                                navController.navigate(PdRoute.AudioPlayer)
+                                            } else {
+                                                navController.navigate(PdRoute.VideoPlayer)
+                                            }
+                                        },
+                                        onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
+                                        onNext = { viewModel.playbackController.playNext() }
+                                    )
+                                }
+                                if (!useRail && isMainTabRoute) {
+                                    PdBottomNavBar(
+                                        tabs = MAIN_TABS,
+                                        isSelected = { tab -> currentDest?.hasRoute(tab.route::class) == true },
+                                        onSelect = { tab ->
+                                            navController.navigate(tab.route) {
+                                                launchSingleTop = true
+                                                restoreState = true
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                ) { innerPadding ->
+                    NavHost(
+                        navController = navController,
+                        startDestination = PdRoute.Home,
+                        modifier = if (isFullScreenPlayer) Modifier.fillMaxSize() else Modifier.padding(innerPadding)
+                    ) {
+                        composable<PdRoute.Home> {
+                            HomeScreen(
+                                videos = filteredVideos,
+                                audios = filteredAudios,
+                                folders = libState.folders,
+                                continueWatching = continueWatching,
+                                recentHistory = recentHistory,
+                                favorites = favorites,
+                                hasPermission = libState.hasMediaPermission,
+                                imageLoader = imageLoader,
+                                onRequestPermission = { permissionLauncher.launch(requiredMediaPermissions) },
+                                onOpenFile = { singleFileLauncher.launch(arrayOf("video/*", "audio/*")) },
+                                onOpenSafFolder = { safFolderLauncher.launch(null) },
+                                onPlayMedia = { item, q -> launchMediaPlayer(item, q) },
+                                onResumeHistory = { entry ->
+                                    val existing = viewModel.findMediaByUriString(entry.uri)
+                                    val item = existing ?: MediaItemModel(
+                                        id = entry.uri.hashCode().toLong(),
+                                        uri = Uri.parse(entry.uri),
+                                        title = entry.title,
+                                        displayName = entry.title,
+                                        mediaType = if (entry.mediaType == "AUDIO") MediaType.AUDIO else MediaType.VIDEO,
+                                        folderName = "Recent",
+                                        folderPath = "",
+                                        absolutePath = null,
+                                        durationMs = entry.durationMs,
+                                        sizeBytes = 0L,
+                                        dateAddedSec = entry.lastPlayedAt / 1000L
+                                    )
+                                    launchMediaPlayer(item, listOf(item))
+                                },
+                                onNavigateVideos = { navController.navigate(PdRoute.Videos) },
+                                onNavigateMusic = { navController.navigate(PdRoute.Music) },
+                                onNavigateFolder = { f -> navController.navigate(PdRoute.FolderDetail(f.path, f.name)) },
+                                onNavigateVault = { navController.navigate(PdRoute.PrivateVault) },
+                                onNavigateNetwork = { navController.navigate(PdRoute.NetworkStream) },
+                                onNavigateEqualizer = { navController.navigate(PdRoute.Equalizer) },
+                                onNavigateTrash = { navController.navigate(PdRoute.Trash) },
+                                onNavigateFavorites = { navController.navigate(PdRoute.Favorites) }
+                            )
+                        }
+
+                        composable<PdRoute.Videos> {
+                            VideosScreen(
+                                videos = filteredVideos,
+                                duplicateGroups = libState.duplicateGroups,
+                                searchQuery = libState.searchQuery,
+                                selectedUris = libState.selectedUris,
+                                preferences = prefs,
+                                hasPermission = libState.hasMediaPermission,
+                                isScanning = libState.isScanning,
+                                imageLoader = imageLoader,
+                                onSearchChange = viewModel::updateSearchQuery,
+                                onRefresh = viewModel::refreshLibrary,
+                                onSortChange = { field, order -> viewModel.updateUiAndLibraryPrefs(sortField = field, sortOrder = order) },
+                                onLayoutToggle = {
+                                    val next = if (prefs.viewLayoutMode == ViewLayoutMode.LIST) ViewLayoutMode.GRID else ViewLayoutMode.LIST
+                                    viewModel.updateUiAndLibraryPrefs(viewLayoutMode = next)
+                                },
+                                onRequestPermission = { permissionLauncher.launch(requiredMediaPermissions) },
+                                onOpenFile = { singleFileLauncher.launch(arrayOf("video/*")) },
+                                onOpenSafFolder = { safFolderLauncher.launch(null) },
+                                onPlayVideo = { item -> launchMediaPlayer(item, filteredVideos) },
+                                onToggleSelect = viewModel::toggleSelection,
+                                onSelectAll = { viewModel.selectAll(filteredVideos) },
+                                onClearSelection = viewModel::clearSelection,
+                                onMoveSelectedToVault = viewModel::moveSelectedToVault,
+                                onAddSelectedToPlaylist = { playlistDialogForSelection = true },
+                                onMoreClick = { actionSheetItem = it }
+                            )
+                        }
+
+                        composable<PdRoute.Music> {
+                            MusicScreen(
+                                audios = filteredAudios,
+                                searchQuery = libState.searchQuery,
+                                selectedUris = libState.selectedUris,
+                                preferences = prefs,
+                                hasPermission = libState.hasMediaPermission,
+                                imageLoader = imageLoader,
+                                onSearchChange = viewModel::updateSearchQuery,
+                                onSortChange = { field, order -> viewModel.updateUiAndLibraryPrefs(sortField = field, sortOrder = order) },
+                                onLayoutToggle = {
+                                    val next = if (prefs.viewLayoutMode == ViewLayoutMode.LIST) ViewLayoutMode.GRID else ViewLayoutMode.LIST
+                                    viewModel.updateUiAndLibraryPrefs(viewLayoutMode = next)
+                                },
+                                onRequestPermission = { permissionLauncher.launch(requiredMediaPermissions) },
+                                onOpenFile = { singleFileLauncher.launch(arrayOf("audio/*")) },
+                                onOpenSafFolder = { safFolderLauncher.launch(null) },
+                                onPlayAudio = { item, q -> launchMediaPlayer(item, q, audioOnly = true) },
+                                onShuffleAll = {
+                                    if (filteredAudios.isNotEmpty()) {
+                                        val shuffled = filteredAudios.shuffled()
+                                        launchMediaPlayer(shuffled.first(), shuffled, audioOnly = true)
+                                    }
+                                },
+                                onOpenEqualizer = { navController.navigate(PdRoute.Equalizer) },
+                                onToggleSelect = viewModel::toggleSelection,
+                                onClearSelection = viewModel::clearSelection,
+                                onMoreClick = { actionSheetItem = it }
+                            )
+                        }
+
+                        composable<PdRoute.Folders> {
+                            FoldersScreen(
+                                folders = libState.folders,
+                                onOpenSafFolder = { safFolderLauncher.launch(null) },
+                                onFolderClick = { f -> navController.navigate(PdRoute.FolderDetail(f.path, f.name)) }
+                            )
+                        }
+
+                        composable<PdRoute.FolderDetail> { entry ->
+                            val route = entry.toRoute<PdRoute.FolderDetail>()
+                            val folderItems = remember(libState.videos, libState.audios, libState.safItems, route.folderPath) {
+                                (libState.videos + libState.audios + libState.safItems)
+                                    .filter { it.folderPath == route.folderPath }
+                            }
+                            FolderDetailScreen(
+                                folderName = route.folderName,
+                                items = folderItems,
+                                imageLoader = imageLoader,
+                                onBack = { navController.popBackStack() },
+                                onPlay = { item, q -> launchMediaPlayer(item, q) },
+                                onMoreClick = { actionSheetItem = it }
+                            )
+                        }
+
+                        composable<PdRoute.Playlists> {
+                            PlaylistsScreen(
+                                playlists = playlists,
+                                onCreatePlaylist = viewModel::createPlaylist,
+                                onRenamePlaylist = viewModel::renamePlaylist,
+                                onDeletePlaylist = viewModel::deletePlaylist,
+                                onOpenPlaylist = { pl -> navController.navigate(PdRoute.PlaylistDetail(pl.id, pl.name)) }
+                            )
+                        }
+
+                        composable<PdRoute.PlaylistDetail> { entry ->
+                            val route = entry.toRoute<PdRoute.PlaylistDetail>()
+                            val items by viewModel.getPlaylistItems(route.playlistId).collectAsStateWithLifecycle(emptyList())
+                            PlaylistDetailScreen(
+                                playlistName = route.playlistName,
+                                items = items,
+                                onBack = { navController.popBackStack() },
+                                onPlayAll = {
+                                    val models = items.map { pItem ->
+                                        viewModel.findMediaByUriString(pItem.uri) ?: MediaItemModel(
+                                            id = pItem.id,
+                                            uri = Uri.parse(pItem.uri),
+                                            title = pItem.title,
+                                            displayName = pItem.title,
+                                            mediaType = if (pItem.mediaType == "AUDIO") MediaType.AUDIO else MediaType.VIDEO,
+                                            folderName = route.playlistName,
+                                            folderPath = "",
+                                            absolutePath = null,
+                                            durationMs = pItem.durationMs,
+                                            sizeBytes = 0L,
+                                            dateAddedSec = 0L
+                                        )
+                                    }
+                                    models.firstOrNull()?.let { launchMediaPlayer(it, models) }
+                                },
+                                onPlayItem = { pItem ->
+                                    val found = viewModel.findMediaByUriString(pItem.uri) ?: MediaItemModel(
+                                        id = pItem.id,
+                                        uri = Uri.parse(pItem.uri),
+                                        title = pItem.title,
+                                        displayName = pItem.title,
+                                        mediaType = if (pItem.mediaType == "AUDIO") MediaType.AUDIO else MediaType.VIDEO,
+                                        folderName = route.playlistName,
+                                        folderPath = "",
+                                        absolutePath = null,
+                                        durationMs = pItem.durationMs,
+                                        sizeBytes = 0L,
+                                        dateAddedSec = 0L
+                                    )
+                                    launchMediaPlayer(found, listOf(found))
+                                },
+                                onRemoveItem = viewModel::removePlaylistItem
+                            )
+                        }
+
+                        composable<PdRoute.Favorites> {
+                            FavoritesScreen(
+                                favorites = favorites,
+                                onPlayFavorite = { fav ->
+                                    val found = viewModel.findMediaByUriString(fav.uri) ?: MediaItemModel(
+                                        id = fav.uri.hashCode().toLong(),
+                                        uri = Uri.parse(fav.uri),
+                                        title = fav.title,
+                                        displayName = fav.title,
+                                        mediaType = if (fav.mediaType == "AUDIO") MediaType.AUDIO else MediaType.VIDEO,
+                                        folderName = "Favorites",
+                                        folderPath = "",
+                                        absolutePath = null,
+                                        durationMs = fav.durationMs,
+                                        sizeBytes = fav.sizeBytes,
+                                        dateAddedSec = fav.addedAt / 1000L
+                                    )
+                                    launchMediaPlayer(found, listOf(found))
+                                },
+                                onRemoveFavorite = { fav ->
+                                    viewModel.toggleFavorite(
+                                        MediaItemModel(
+                                            id = 0,
+                                            uri = Uri.parse(fav.uri),
+                                            title = fav.title,
+                                            displayName = fav.title,
+                                            mediaType = if (fav.mediaType == "AUDIO") MediaType.AUDIO else MediaType.VIDEO,
+                                            folderName = "",
+                                            folderPath = "",
+                                            absolutePath = null,
+                                            durationMs = fav.durationMs,
+                                            sizeBytes = fav.sizeBytes,
+                                            dateAddedSec = 0L
+                                        )
+                                    )
+                                }
+                            )
+                        }
+
+                        composable<PdRoute.Settings> {
+                            SettingsScreen(
+                                preferences = prefs,
+                                onUpdatePlayback = viewModel::updatePlaybackPrefs,
+                                onUpdateThemeAndToolbar = { theme, hidden, ss, fs, ab, ao, pip ->
+                                    viewModel.updateUiAndLibraryPrefs(
+                                        themeStyle = theme,
+                                        showHiddenFolders = hidden,
+                                        toolbarShowScreenshot = ss,
+                                        toolbarShowFrameStep = fs,
+                                        toolbarShowAbRepeat = ab,
+                                        toolbarShowAudioOnly = ao,
+                                        toolbarShowPip = pip
+                                    )
+                                },
+                                onUpdateGestures = viewModel::updateGestures,
+                                onUpdateSubtitles = viewModel::updateSubtitles,
+                                onUpdatePrivacy = viewModel::updatePrivacyFlags,
+                                onClearHistory = viewModel::clearHistory,
+                                onNavigateEqualizer = { navController.navigate(PdRoute.Equalizer) },
+                                onNavigateVault = { navController.navigate(PdRoute.PrivateVault) },
+                                onNavigateTrash = { navController.navigate(PdRoute.Trash) },
+                                onNavigateNetwork = { navController.navigate(PdRoute.NetworkStream) }
+                            )
+                        }
+
+                        composable<PdRoute.VideoPlayer> {
+                            VideoPlayerScreen(
+                                playbackState = playbackState,
+                                player = activePlayer,
+                                preferences = prefs,
+                                decoderTelemetry = decoderTelemetry,
+                                isInPipMode = isInPipMode,
+                                onBack = { navController.popBackStack() },
+                                onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
+                                onSeekTo = { viewModel.playbackController.seekTo(it) },
+                                onSeekBy = { viewModel.playbackController.seekBy(it) },
+                                onStepFrame = { viewModel.playbackController.stepFrame(it) },
+                                onNext = { viewModel.playbackController.playNext() },
+                                onPrevious = { viewModel.playbackController.playPrevious() },
+                                onSetSpeed = { viewModel.playbackController.setPlaybackSpeed(it) },
+                                onSetTempSpeed = { viewModel.playbackController.setTemporarySpeed(it) },
+                                onSetRepeat = { viewModel.playbackController.setRepeatMode(it) },
+                                onCycleAspectRatio = { viewModel.playbackController.setAspectRatio(it) },
+                                onRotate90 = { viewModel.playbackController.rotateVideo90() },
+                                onSelectDecoder = { viewModel.playbackController.setDecoderMode(it) },
+                                onSelectAudioTrack = { viewModel.playbackController.selectAudioTrack(it) },
+                                onSelectSubtitleTrack = { viewModel.playbackController.selectSubtitleTrack(it) },
+                                onDisableSubtitles = { viewModel.playbackController.disableSubtitles() },
+                                onPickExternalSubtitle = { subtitlePickerLauncher.launch(arrayOf("*/*")) },
+                                onUpdateSubtitleDelay = { viewModel.playbackController.updateSubtitleDelay(it) },
+                                onUpdateSubtitleStyle = viewModel::updateSubtitles,
+                                onReapplySubtitleEncoding = { enc ->
+                                    playbackState.externalSubtitleUri?.let { subUri ->
+                                        viewModel.playbackController.attachExternalSubtitle(subUri, enc)
+                                    }
+                                },
+                                onSetAbA = { viewModel.playbackController.setAbPointA() },
+                                onSetAbB = { viewModel.playbackController.setAbPointB() },
+                                onClearAb = { viewModel.playbackController.clearAbRepeat() },
+                                onStartSleepTimer = { viewModel.playbackController.startSleepTimer(it) },
+                                onCancelSleepTimer = { viewModel.playbackController.cancelSleepTimer() },
+                                onCaptureScreenshot = viewModel::captureCurrentScreenshot,
+                                onToggleAudioOnly = { viewModel.playbackController.toggleAudioOnlyMode() },
+                                onOpenAudioPlayer = {
+                                    navController.navigate(PdRoute.AudioPlayer) {
+                                        popUpTo(PdRoute.VideoPlayer) { inclusive = true }
+                                    }
+                                },
+                                onOpenEqualizer = { navController.navigate(PdRoute.Equalizer) },
+                                onInspectVideo = viewModel::inspectItem,
+                                onSharePosition = { item, pos ->
+                                    context.startActivity(Intent.createChooser(viewModel.buildSharePositionIntent(item, pos), "Share Playback Position"))
+                                },
+                                onVerifyPin = viewModel::verifyVaultPin
+                            )
+                        }
+
+                        composable<PdRoute.AudioPlayer> {
+                            AudioPlayerScreen(
+                                playbackState = playbackState,
+                                onBack = { navController.popBackStack() },
+                                onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
+                                onSeekTo = { viewModel.playbackController.seekTo(it) },
+                                onNext = { viewModel.playbackController.playNext() },
+                                onPrevious = { viewModel.playbackController.playPrevious() },
+                                onToggleShuffle = { viewModel.playbackController.toggleShuffle() },
+                                onCycleRepeat = { viewModel.playbackController.setRepeatMode(it) },
+                                onSetSpeed = { viewModel.playbackController.setPlaybackSpeed(it) },
+                                onStartSleepTimer = { viewModel.playbackController.startSleepTimer(it) },
+                                onCancelSleepTimer = { viewModel.playbackController.cancelSleepTimer() },
+                                onJumpQueue = { viewModel.playbackController.jumpToQueueIndex(it) },
+                                onSwitchToVideo = {
+                                    viewModel.playbackController.toggleAudioOnlyMode()
+                                    navController.navigate(PdRoute.VideoPlayer) {
+                                        popUpTo(PdRoute.AudioPlayer) { inclusive = true }
+                                    }
+                                },
+                                onOpenEqualizer = { navController.navigate(PdRoute.Equalizer) }
+                            )
+                        }
+
+                        composable<PdRoute.Equalizer> {
+                            EqualizerScreen(
+                                config = prefs.audioFx,
+                                capabilities = audioCaps,
+                                customProfiles = customEqProfiles,
+                                onBack = { navController.popBackStack() },
+                                onConfigChange = viewModel::updateAudioFx,
+                                onSaveCustomProfile = viewModel::saveCustomEqProfile,
+                                onApplyCustomProfile = viewModel::applyCustomEqProfile,
+                                onDeleteCustomProfile = viewModel::deleteCustomEqProfile
+                            )
+                        }
+
+                        composable<PdRoute.PrivateVault> {
+                            PrivateVaultScreen(
+                                privacyConfig = prefs.privacy,
+                                isVaultUnlocked = isVaultUnlocked,
+                                privateItems = privateItems,
+                                allLibraryItems = libState.videos + libState.audios,
+                                onBack = { navController.popBackStack() },
+                                onSetupPin = viewModel::setupVaultPin,
+                                onVerifyPin = viewModel::verifyVaultPin,
+                                onResetPinWithRecovery = viewModel::resetVaultPin,
+                                onBiometricSuccess = viewModel::onBiometricUnlockSuccess,
+                                onLockVault = viewModel::lockVault,
+                                onPlayPrivateItem = { item -> launchMediaPlayer(item, privateItems) },
+                                onMoveIntoVault = viewModel::moveToVault,
+                                onExportFromVault = viewModel::exportFromVault,
+                                onDeletePrivateItem = viewModel::deleteVaultItem
+                            )
+                        }
+
+                        composable<PdRoute.NetworkStream> {
+                            NetworkStreamScreen(
+                                streamHistory = streamHistory,
+                                wifiState = wifiState,
+                                onBack = { navController.popBackStack() },
+                                onPlayUrl = { url, title ->
+                                    viewModel.playNetworkStream(url, title)
+                                    navController.navigate(PdRoute.VideoPlayer)
+                                },
+                                onDeleteHistory = viewModel::deleteStreamHistory,
+                                onToggleWifiServer = viewModel::toggleWifiTransferServer
+                            )
+                        }
+
+                        composable<PdRoute.Trash> {
+                            TrashScreen(
+                                items = recentlyDeleted,
+                                onBack = { navController.popBackStack() },
+                                onRestore = viewModel::restoreTrashItem,
+                                onDeletePermanently = viewModel::deleteTrashPermanently,
+                                onEmptyTrash = viewModel::emptyTrash
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Shared Dialogs & Sheets
+        actionSheetItem?.let { item ->
+            val isFav = favorites.any { it.uri == item.uri.toString() }
+            MediaActionBottomSheet(
+                item = item,
+                isFavorite = isFav,
+                onDismiss = { actionSheetItem = null },
+                onPlay = { launchMediaPlayer(item, listOf(item)) },
+                onPlayAudioOnly = { launchMediaPlayer(item, listOf(item), audioOnly = true) },
+                onToggleFavorite = { viewModel.toggleFavorite(item) },
+                onAddToPlaylist = { playlistDialogItem = item },
+                onMoveToVault = { viewModel.moveToVault(item) },
+                onExtractAudio = { viewModel.extractAudioFromItem(item) },
+                onRename = { renameDialogItem = item },
+                onCopy = { viewModel.copyItem(item) },
+                onShare = { context.startActivity(Intent.createChooser(viewModel.buildShareIntent(item), "Share Media")) },
+                onInspect = { viewModel.inspectItem(item) },
+                onDelete = { deleteConfirmItem = item }
+            )
+        }
+
+        playlistDialogItem?.let { item ->
+            AddToPlaylistDialog(
+                playlists = playlists,
+                onSelectPlaylist = { plId -> viewModel.addItemToPlaylist(plId, item) },
+                onCreateAndAdd = { name ->
+                    viewModel.createPlaylistAndAdd(name, item)
+                },
+                onDismiss = { playlistDialogItem = null }
+            )
+        }
+
+        if (playlistDialogForSelection) {
+            AddToPlaylistDialog(
+                playlists = playlists,
+                onSelectPlaylist = { plId -> viewModel.addSelectedToPlaylist(plId) },
+                onCreateAndAdd = { name -> viewModel.createPlaylistAndAddSelection(name) },
+                onDismiss = { playlistDialogForSelection = false }
+            )
+        }
+
+        renameDialogItem?.let { item ->
+            RenameMediaDialog(
+                initialName = item.displayName,
+                onConfirm = { newName -> viewModel.renameItem(item, newName) },
+                onDismiss = { renameDialogItem = null }
+            )
+        }
+
+        deleteConfirmItem?.let { item ->
+            AlertDialog(
+                onDismissRequest = { deleteConfirmItem = null },
+                title = { Text("Delete File?") },
+                text = { Text("\"${item.displayName}\" will be moved to Recently Deleted (recoverable) if supported, then removed from library.") },
+                confirmButton = {
+                    TextButton(onClick = { viewModel.deleteItem(item); deleteConfirmItem = null }) {
+                        Text("Delete", color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deleteConfirmItem = null }) { Text("Cancel") }
+                }
+            )
+        }
+
+        libState.inspectorInfo?.let { info ->
+            MediaInspectorDialog(
+                info = info,
+                onDismiss = viewModel::dismissInspector
+            )
+        }
+    }
+}
+
+@Composable
+private fun PdBottomNavBar(
+    tabs: List<NavTab>,
+    isSelected: (NavTab) -> Boolean,
+    onSelect: (NavTab) -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 8.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            tabs.forEach { tab ->
+                val selected = isSelected(tab)
+                val bg = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+                val fg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(bg)
+                        .clickable { onSelect(tab) }
+                        .padding(horizontal = 2.dp, vertical = 6.dp)
+                        .testTag(tab.tag)
+                ) {
+                    Icon(tab.icon, contentDescription = tab.label, tint = fg, modifier = Modifier.size(19.dp))
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = tab.label,
+                        color = fg,
+                        fontSize = 9.5.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}

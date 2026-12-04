@@ -1,0 +1,843 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.ImageLoader
+import com.example.R
+import com.example.data.local.db.FavoriteEntity
+import com.example.data.local.db.PlaybackHistoryEntity
+import com.example.domain.model.DuplicateGroup
+import com.example.domain.model.FolderModel
+import com.example.domain.model.MediaItemModel
+import com.example.domain.model.PlayerPreferences
+import com.example.domain.model.SortField
+import com.example.domain.model.SortOrder
+import com.example.domain.model.ViewLayoutMode
+import com.example.ui.components.FormatUtils
+import com.example.ui.components.MediaGridCard
+import com.example.ui.components.MediaListItemRow
+import com.example.ui.components.MediaThumbnail
+import com.example.ui.components.PermissionOrEmptyCard
+import com.example.ui.components.SortAndViewBar
+
+@Composable
+fun HomeScreen(
+    videos: List<MediaItemModel>,
+    audios: List<MediaItemModel>,
+    folders: List<FolderModel>,
+    continueWatching: List<PlaybackHistoryEntity>,
+    recentHistory: List<PlaybackHistoryEntity>,
+    favorites: List<FavoriteEntity>,
+    hasPermission: Boolean,
+    imageLoader: ImageLoader,
+    onRequestPermission: () -> Unit,
+    onOpenFile: () -> Unit,
+    onOpenSafFolder: () -> Unit,
+    onPlayMedia: (MediaItemModel, List<MediaItemModel>) -> Unit,
+    onResumeHistory: (PlaybackHistoryEntity) -> Unit,
+    onNavigateVideos: () -> Unit,
+    onNavigateMusic: () -> Unit,
+    onNavigateFolder: (FolderModel) -> Unit,
+    onNavigateVault: () -> Unit,
+    onNavigateNetwork: () -> Unit,
+    onNavigateEqualizer: () -> Unit,
+    onNavigateTrash: () -> Unit,
+    onNavigateFavorites: () -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().testTag("home_screen"),
+        contentPadding = PaddingValues(bottom = 100.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        // Hero Banner
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .height(172.dp)
+                    .clip(RoundedCornerShape(24.dp))
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.img_hero_cinema_1796376694232),
+                    contentDescription = "PD Player Showcase",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color.Black.copy(alpha = 0.82f), Color.Black.copy(alpha = 0.35f))
+                            )
+                        )
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text(
+                            text = "PD PLAYER",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Offline Cinema & Studio Audio",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "${videos.size} Videos • ${audios.size} Tracks • ${folders.size} Folders",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.78f)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onOpenFile,
+                            modifier = Modifier.testTag("home_open_file_button")
+                        ) {
+                            Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Open File")
+                        }
+                        FilledTonalButton(
+                            onClick = onNavigateVault,
+                            modifier = Modifier.testTag("home_vault_button")
+                        ) {
+                            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Vault")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Quick Tools Strip
+        item {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item {
+                    QuickActionPill("Videos", Icons.Default.VideoLibrary, onNavigateVideos, "quick_videos")
+                }
+                item {
+                    QuickActionPill("Music", Icons.Default.MusicNote, onNavigateMusic, "quick_music")
+                }
+                item {
+                    QuickActionPill("Equalizer", Icons.Default.Equalizer, onNavigateEqualizer, "quick_eq")
+                }
+                item {
+                    QuickActionPill("LAN & Stream", Icons.Default.Wifi, onNavigateNetwork, "quick_network")
+                }
+                item {
+                    QuickActionPill("Private Vault", Icons.Default.Lock, onNavigateVault, "quick_vault")
+                }
+                item {
+                    QuickActionPill("Trash", Icons.Default.DeleteSweep, onNavigateTrash, "quick_trash")
+                }
+            }
+        }
+
+        if (!hasPermission && videos.isEmpty() && audios.isEmpty()) {
+            item {
+                PermissionOrEmptyCard(
+                    hasPermission = false,
+                    title = "Discover Local Media",
+                    subtitle = "Grant media access to index local videos & music automatically, or open files directly via Storage Access Framework.",
+                    onRequestPermission = onRequestPermission,
+                    onOpenSingleFile = onOpenFile,
+                    onOpenSafFolder = onOpenSafFolder
+                )
+            }
+        }
+
+        // Continue Watching
+        if (continueWatching.isNotEmpty()) {
+            item {
+                SectionHeader(title = "Continue Watching", actionLabel = "Videos", onAction = onNavigateVideos)
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(continueWatching, key = { it.uri }) { entry ->
+                        val frac = if (entry.durationMs > 0) {
+                            (entry.positionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0f, 1f)
+                        } else 0f
+                        Card(
+                            modifier = Modifier
+                                .width(210.dp)
+                                .clickable { onResumeHistory(entry) },
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = entry.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = "${FormatUtils.formatDuration(entry.positionMs)} / ${FormatUtils.formatDuration(entry.durationMs)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                LinearProgressIndicator(
+                                    progress = { frac },
+                                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(4.dp))
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Recently Added Videos
+        if (videos.isNotEmpty()) {
+            item {
+                SectionHeader(title = "Recently Added Videos", actionLabel = "See All", onAction = onNavigateVideos)
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(videos.take(10), key = { it.id }) { video ->
+                        Card(
+                            modifier = Modifier
+                                .width(172.dp)
+                                .clickable { onPlayMedia(video, videos) },
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        ) {
+                            Column {
+                                MediaThumbnail(
+                                    item = video,
+                                    imageLoader = imageLoader,
+                                    modifier = Modifier.fillMaxWidth().height(104.dp)
+                                )
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(
+                                        text = video.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = FormatUtils.formatSize(video.sizeBytes),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Favorite Media
+        if (favorites.isNotEmpty()) {
+            item {
+                SectionHeader(title = "Favorites", actionLabel = "All", onAction = onNavigateFavorites)
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(favorites.take(10), key = { it.uri }) { fav ->
+                        AssistChip(
+                            onClick = {
+                                val found = (videos + audios).firstOrNull { it.uri.toString() == fav.uri }
+                                if (found != null) onPlayMedia(found, listOf(found))
+                            },
+                            label = { Text(fav.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Default.Favorite,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Quick Folders
+        if (folders.isNotEmpty()) {
+            item {
+                SectionHeader(title = "Quick Access Folders")
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(folders.take(10), key = { it.path }) { folder ->
+                        Card(
+                            modifier = Modifier
+                                .width(156.dp)
+                                .clickable { onNavigateFolder(folder) },
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                                Spacer(Modifier.height(6.dp))
+                                Text(folder.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    text = "${folder.videoCount}V • ${folder.audioCount}A",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Recently Played
+        if (recentHistory.isNotEmpty()) {
+            item {
+                SectionHeader(title = "Recently Played")
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    recentHistory.take(6).forEach { entry ->
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onResumeHistory(entry) },
+                            color = MaterialTheme.colorScheme.surface
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(entry.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        text = "${entry.mediaType} • ${FormatUtils.formatDuration(entry.positionMs)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickActionPill(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    tag: String
+) {
+    Surface(
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .testTag(tag),
+        color = MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(
+    title: String,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        if (actionLabel != null && onAction != null) {
+            TextButton(onClick = onAction) { Text(actionLabel) }
+        }
+    }
+}
+
+@Composable
+fun VideosScreen(
+    videos: List<MediaItemModel>,
+    duplicateGroups: List<DuplicateGroup>,
+    searchQuery: String,
+    selectedUris: Set<String>,
+    preferences: PlayerPreferences,
+    hasPermission: Boolean,
+    isScanning: Boolean,
+    imageLoader: ImageLoader,
+    onSearchChange: (String) -> Unit,
+    onRefresh: () -> Unit,
+    onSortChange: (SortField, SortOrder) -> Unit,
+    onLayoutToggle: () -> Unit,
+    onRequestPermission: () -> Unit,
+    onOpenFile: () -> Unit,
+    onOpenSafFolder: () -> Unit,
+    onPlayVideo: (MediaItemModel) -> Unit,
+    onToggleSelect: (String) -> Unit,
+    onSelectAll: () -> Unit,
+    onClearSelection: () -> Unit,
+    onMoveSelectedToVault: () -> Unit,
+    onAddSelectedToPlaylist: () -> Unit,
+    onMoreClick: (MediaItemModel) -> Unit
+) {
+    var showDuplicatesDialog by remember { mutableStateOf(false) }
+
+    Column(modifier = Modifier.fillMaxSize().testTag("videos_screen")) {
+        // Search & Action Header
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchChange,
+                placeholder = { Text("Search videos...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchChange("") }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear search")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.weight(1f).testTag("video_search_input")
+            )
+            IconButton(onClick = onRefresh, modifier = Modifier.testTag("refresh_videos_button")) {
+                Icon(Icons.Default.Refresh, contentDescription = "Refresh media library")
+            }
+            if (duplicateGroups.isNotEmpty()) {
+                IconButton(onClick = { showDuplicatesDialog = true }) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = "Find duplicate media", tint = MaterialTheme.colorScheme.secondary)
+                }
+            }
+        }
+
+        if (isScanning) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+
+        if (selectedUris.isNotEmpty()) {
+            SelectionActionBar(
+                count = selectedUris.size,
+                onSelectAll = onSelectAll,
+                onClear = onClearSelection,
+                onAddToPlaylist = onAddSelectedToPlaylist,
+                onMoveToVault = onMoveSelectedToVault
+            )
+        } else {
+            SortAndViewBar(
+                totalCount = videos.size,
+                sortField = preferences.sortField,
+                sortOrder = preferences.sortOrder,
+                layoutMode = preferences.viewLayoutMode,
+                onSortChange = onSortChange,
+                onLayoutToggle = onLayoutToggle
+            )
+        }
+
+        if (videos.isEmpty()) {
+            PermissionOrEmptyCard(
+                hasPermission = hasPermission,
+                title = "No Videos Found",
+                subtitle = "Grant media access or open a video file or folder via Storage Access Framework.",
+                onRequestPermission = onRequestPermission,
+                onOpenSingleFile = onOpenFile,
+                onOpenSafFolder = onOpenSafFolder
+            )
+        } else if (preferences.viewLayoutMode == ViewLayoutMode.LIST) {
+            LazyColumn(
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 100.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(videos, key = { it.uri.toString() }) { item ->
+                    val uriStr = item.uri.toString()
+                    MediaListItemRow(
+                        item = item,
+                        imageLoader = imageLoader,
+                        isSelected = uriStr in selectedUris,
+                        isSelectionMode = selectedUris.isNotEmpty(),
+                        onClick = {
+                            if (selectedUris.isNotEmpty()) onToggleSelect(uriStr) else onPlayVideo(item)
+                        },
+                        onLongClick = { onToggleSelect(uriStr) },
+                        onMoreClick = { onMoreClick(item) }
+                    )
+                }
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 164.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 100.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(videos, key = { it.uri.toString() }) { item ->
+                    val uriStr = item.uri.toString()
+                    MediaGridCard(
+                        item = item,
+                        imageLoader = imageLoader,
+                        isSelected = uriStr in selectedUris,
+                        onClick = {
+                            if (selectedUris.isNotEmpty()) onToggleSelect(uriStr) else onPlayVideo(item)
+                        },
+                        onLongClick = { onToggleSelect(uriStr) },
+                        onMoreClick = { onMoreClick(item) }
+                    )
+                }
+            }
+        }
+    }
+
+    if (showDuplicatesDialog) {
+        AlertDialog(
+            onDismissRequest = { showDuplicatesDialog = false },
+            title = { Text("Potential Duplicates (${duplicateGroups.size} groups)") },
+            text = {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(duplicateGroups) { group ->
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = "${group.items.size} copies • ${FormatUtils.formatSize(group.sizeBytes)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                                group.items.forEach { dup ->
+                                    Text(
+                                        text = "• ${dup.displayName} (${dup.folderName})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDuplicatesDialog = false }) { Text("Done") }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MusicScreen(
+    audios: List<MediaItemModel>,
+    searchQuery: String,
+    selectedUris: Set<String>,
+    preferences: PlayerPreferences,
+    hasPermission: Boolean,
+    imageLoader: ImageLoader,
+    onSearchChange: (String) -> Unit,
+    onSortChange: (SortField, SortOrder) -> Unit,
+    onLayoutToggle: () -> Unit,
+    onRequestPermission: () -> Unit,
+    onOpenFile: () -> Unit,
+    onOpenSafFolder: () -> Unit,
+    onPlayAudio: (MediaItemModel, List<MediaItemModel>) -> Unit,
+    onShuffleAll: () -> Unit,
+    onOpenEqualizer: () -> Unit,
+    onToggleSelect: (String) -> Unit,
+    onClearSelection: () -> Unit,
+    onMoreClick: (MediaItemModel) -> Unit
+) {
+    var selectedTab by remember { mutableIntStateOf(0) }
+    val tabs = listOf("Tracks", "Artists", "Albums")
+
+    Column(modifier = Modifier.fillMaxSize().testTag("music_screen")) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchChange,
+                placeholder = { Text("Search music, artists, albums...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = onOpenEqualizer, modifier = Modifier.testTag("music_eq_button")) {
+                Icon(Icons.Default.Equalizer, contentDescription = "Audio Equalizer", tint = MaterialTheme.colorScheme.primary)
+            }
+        }
+
+        if (audios.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilledTonalButton(onClick = onShuffleAll) {
+                    Icon(Icons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Shuffle All")
+                }
+                FilledTonalButton(onClick = onOpenEqualizer) {
+                    Icon(Icons.Default.Equalizer, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("EQ & Audio FX")
+                }
+            }
+        }
+
+        PrimaryTabRow(selectedTabIndex = selectedTab) {
+            tabs.forEachIndexed { idx, label ->
+                Tab(
+                    selected = selectedTab == idx,
+                    onClick = { selectedTab = idx },
+                    text = { Text(label) }
+                )
+            }
+        }
+
+        if (audios.isEmpty()) {
+            PermissionOrEmptyCard(
+                hasPermission = hasPermission,
+                title = "No Audio Tracks Found",
+                subtitle = "Grant audio access to browse MP3, FLAC, AAC, WAV, OGG, M4A, and Opus tracks, or open audio files directly.",
+                onRequestPermission = onRequestPermission,
+                onOpenSingleFile = onOpenFile,
+                onOpenSafFolder = onOpenSafFolder
+            )
+        } else {
+            when (selectedTab) {
+                0 -> {
+                    SortAndViewBar(
+                        totalCount = audios.size,
+                        sortField = preferences.sortField,
+                        sortOrder = preferences.sortOrder,
+                        layoutMode = preferences.viewLayoutMode,
+                        onSortChange = onSortChange,
+                        onLayoutToggle = onLayoutToggle
+                    )
+                    LazyColumn(
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 100.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(audios, key = { it.uri.toString() }) { item ->
+                            val uriStr = item.uri.toString()
+                            MediaListItemRow(
+                                item = item,
+                                imageLoader = imageLoader,
+                                isSelected = uriStr in selectedUris,
+                                isSelectionMode = selectedUris.isNotEmpty(),
+                                onClick = {
+                                    if (selectedUris.isNotEmpty()) onToggleSelect(uriStr) else onPlayAudio(item, audios)
+                                },
+                                onLongClick = { onToggleSelect(uriStr) },
+                                onMoreClick = { onMoreClick(item) }
+                            )
+                        }
+                    }
+                }
+                1 -> {
+                    val grouped = remember(audios) {
+                        audios.groupBy { it.artist?.takeIf { a -> a.isNotBlank() } ?: "Unknown Artist" }
+                            .entries.sortedBy { it.key }
+                    }
+                    LazyColumn(
+                        contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 100.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(grouped, key = { it.key }) { (artist, tracks) ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    tracks.firstOrNull()?.let { onPlayAudio(it, tracks) }
+                                },
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            ) {
+                                Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(artist, style = MaterialTheme.typography.titleMedium)
+                                        Text("${tracks.size} tracks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Icon(Icons.Default.PlayArrow, contentDescription = "Play artist")
+                                }
+                            }
+                        }
+                    }
+                }
+                2 -> {
+                    val grouped = remember(audios) {
+                        audios.groupBy { it.album?.takeIf { a -> a.isNotBlank() } ?: "Singles & Unknown" }
+                            .entries.sortedBy { it.key }
+                    }
+                    LazyColumn(
+                        contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 100.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(grouped, key = { it.key }) { (album, tracks) ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    tracks.firstOrNull()?.let { onPlayAudio(it, tracks) }
+                                },
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            ) {
+                                Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.img_audio_vinyl_1796376693524),
+                                        contentDescription = album,
+                                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(album, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${tracks.size} tracks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Icon(Icons.Default.PlayArrow, contentDescription = "Play album")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectionActionBar(
+    count: Int,
+    onSelectAll: () -> Unit,
+    onClear: () -> Unit,
+    onAddToPlaylist: () -> Unit,
+    onMoveToVault: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onClear) { Icon(Icons.Default.Close, contentDescription = "Clear selection") }
+            Text("$count selected", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            IconButton(onClick = onSelectAll) { Icon(Icons.Default.SelectAll, contentDescription = "Select all") }
+            IconButton(onClick = onAddToPlaylist) { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "Add to playlist") }
+            IconButton(onClick = onMoveToVault) { Icon(Icons.Default.Lock, contentDescription = "Move to vault") }
+        }
+    }
+}

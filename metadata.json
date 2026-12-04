@@ -1,0 +1,6 @@
+{
+  "name": "PD Player",
+  "description": "Offline-first Android multimedia player powered by Media3 ExoPlayer with gesture controls, subtitle engine, audio equalizer, and encrypted private vault.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

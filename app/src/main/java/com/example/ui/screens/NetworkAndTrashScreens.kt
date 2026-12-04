@@ -1,0 +1,294 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RestoreFromTrash
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.local.db.NetworkStreamHistoryEntity
+import com.example.data.local.db.RecentlyDeletedEntity
+import com.example.network.QrCodeGenerator
+import com.example.network.WifiTransferState
+import com.example.ui.components.FormatUtils
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NetworkStreamScreen(
+    streamHistory: List<NetworkStreamHistoryEntity>,
+    wifiState: WifiTransferState,
+    onBack: () -> Unit,
+    onPlayUrl: (String, String) -> Unit,
+    onDeleteHistory: (String) -> Unit,
+    onToggleWifiServer: () -> Unit
+) {
+    var urlText by remember { mutableStateOf("") }
+    var titleText by remember { mutableStateOf("") }
+    val qrBitmap = remember(wifiState.serverUrl) {
+        wifiState.serverUrl?.let { QrCodeGenerator.generateQrBitmap(it, 420) }
+    }
+
+    Column(modifier = Modifier.fillMaxSize().testTag("network_stream_screen")) {
+        TopAppBar(
+            title = { Text("Local Network & Streaming") },
+            navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+            }
+        )
+
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 80.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Stream URL Card
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Link, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Play Network Media URL", style = MaterialTheme.typography.titleMedium)
+                        }
+                        Text(
+                            "Supports HTTP, HTTPS, HLS (.m3u8), DASH (.mpd), RTSP, and local LAN streams.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = urlText,
+                            onValueChange = { urlText = it },
+                            label = { Text("Stream URL (e.g. http://192.168.1.50:8080/video.mp4)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("stream_url_input")
+                        )
+                        OutlinedTextField(
+                            value = titleText,
+                            onValueChange = { titleText = it },
+                            label = { Text("Display Title (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = { onPlayUrl(urlText, titleText) },
+                            enabled = urlText.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth().testTag("stream_play_button")
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Stream Now")
+                        }
+                    }
+                }
+            }
+
+            // Local Wi-Fi Transfer Server Card
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Wifi, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(8.dp))
+                                Column {
+                                    Text("Local Wi-Fi Media Server", style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        "Share local files over LAN without internet",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        FilledTonalButton(
+                            onClick = onToggleWifiServer,
+                            modifier = Modifier.fillMaxWidth().testTag("wifi_server_toggle_btn")
+                        ) {
+                            Text(if (wifiState.isRunning) "Stop Wi-Fi Server" else "Start Wi-Fi Transfer Server")
+                        }
+
+                        if (wifiState.isRunning && wifiState.serverUrl != null) {
+                            Text(
+                                text = "Open on another device on the same Wi-Fi:\n${wifiState.serverUrl}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            qrBitmap?.let { bmp ->
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = "Wi-Fi Transfer QR Code",
+                                    modifier = Modifier
+                                        .size(180.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                )
+                            }
+                            Text(
+                                text = "Sharing ${wifiState.sharedItemsCount} local items",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            wifiState.lastClientInfo?.let { info ->
+                                Text(info, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                            }
+                        }
+
+                        wifiState.errorMessage?.let { err ->
+                            Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+
+            if (streamHistory.isNotEmpty()) {
+                item {
+                    HorizontalDivider()
+                    Spacer(Modifier.height(4.dp))
+                    Text("Recent Network Streams", style = MaterialTheme.typography.titleMedium)
+                }
+                items(streamHistory, key = { it.url }) { item ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth().clickable { onPlayUrl(item.url, item.title) },
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(item.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            IconButton(onClick = { onDeleteHistory(item.url) }) {
+                                Icon(Icons.Default.DeleteOutline, contentDescription = "Delete stream history")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TrashScreen(
+    items: List<RecentlyDeletedEntity>,
+    onBack: () -> Unit,
+    onRestore: (Long) -> Unit,
+    onDeletePermanently: (Long) -> Unit,
+    onEmptyTrash: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize().testTag("trash_screen")) {
+        TopAppBar(
+            title = { Text("Recently Deleted (${items.size})") },
+            navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+            },
+            actions = {
+                if (items.isNotEmpty()) {
+                    TextButton(onClick = onEmptyTrash) { Text("Empty Trash", color = MaterialTheme.colorScheme.error) }
+                }
+            }
+        )
+
+        if (items.isEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text("Trash is empty", style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Recoverable copies of recently deleted files appear here before permanent removal.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 80.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(items, key = { it.id }) { item ->
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(item.originalDisplayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    "${item.mediaType} • ${FormatUtils.formatSize(item.sizeBytes)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(onClick = { onRestore(item.id) }) {
+                                Icon(Icons.Default.RestoreFromTrash, contentDescription = "Restore", tint = MaterialTheme.colorScheme.primary)
+                            }
+                            IconButton(onClick = { onDeletePermanently(item.id) }) {
+                                Icon(Icons.Default.DeleteForever, contentDescription = "Delete permanently", tint = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

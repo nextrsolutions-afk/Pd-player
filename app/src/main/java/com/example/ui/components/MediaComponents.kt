@@ -1,0 +1,819 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DriveFileRenameOutline
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.filled.VideoFile
+import androidx.compose.material.icons.filled.ViewList
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.ImageLoader
+import coil.compose.AsyncImage
+import coil.decode.VideoFrameDecoder
+import coil.request.ImageRequest
+import coil.request.videoFrameMillis
+import com.example.R
+import com.example.data.local.db.PlaylistWithCount
+import com.example.domain.model.MediaInspectorInfo
+import com.example.domain.model.MediaItemModel
+import com.example.domain.model.MediaType
+import com.example.domain.model.SortField
+import com.example.domain.model.SortOrder
+import com.example.domain.model.ViewLayoutMode
+import com.example.playback.PlaybackUiState
+import java.util.Locale
+
+object FormatUtils {
+    fun formatDuration(ms: Long): String {
+        if (ms <= 0L) return "0:00"
+        val totalSec = ms / 1000L
+        val h = totalSec / 3600L
+        val m = (totalSec % 3600L) / 60L
+        val s = totalSec % 60L
+        return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+        else String.format(Locale.US, "%d:%02d", m, s)
+    }
+
+    fun formatSize(bytes: Long): String {
+        if (bytes <= 0L) return "0 B"
+        val kb = bytes / 1024.0
+        val mb = kb / 1024.0
+        val gb = mb / 1024.0
+        return when {
+            gb >= 1.0 -> String.format(Locale.US, "%.2f GB", gb)
+            mb >= 1.0 -> String.format(Locale.US, "%.1f MB", mb)
+            kb >= 1.0 -> String.format(Locale.US, "%.0f KB", kb)
+            else -> "$bytes B"
+        }
+    }
+}
+
+@Composable
+fun rememberVideoImageLoader(): ImageLoader {
+    val context = LocalContext.current
+    return remember(context) {
+        ImageLoader.Builder(context)
+            .components {
+                add(VideoFrameDecoder.Factory())
+            }
+            .crossfade(true)
+            .build()
+    }
+}
+
+@Composable
+fun MediaThumbnail(
+    item: MediaItemModel,
+    imageLoader: ImageLoader,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center
+    ) {
+        if (item.mediaType == MediaType.VIDEO && !item.isPrivate && !item.isNetworkStream) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(item.uri)
+                    .videoFrameMillis(2000L)
+                    .size(320)
+                    .build(),
+                imageLoader = imageLoader,
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (item.mediaType == MediaType.AUDIO) {
+            Image(
+                painter = painterResource(id = R.drawable.img_audio_vinyl_1796376693524),
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Icon(
+                imageVector = if (item.isPrivate) Icons.Default.Lock else Icons.Default.VideoFile,
+                contentDescription = item.title,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(28.dp)
+            )
+        }
+
+        if (item.resolutionLabel.isNotBlank()) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(4.dp)
+            ) {
+                Text(
+                    text = item.resolutionLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                )
+            }
+        }
+
+        if (item.durationMs > 0L) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.75f),
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+            ) {
+                Text(
+                    text = FormatUtils.formatDuration(item.durationMs),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun MediaListItemRow(
+    item: MediaItemModel,
+    imageLoader: ImageLoader,
+    isSelected: Boolean,
+    isSelectionMode: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onMoreClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val containerColor = if (isSelected) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .testTag("media_row_${item.id}"),
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MediaThumbnail(
+                item = item,
+                imageLoader = imageLoader,
+                modifier = Modifier
+                    .width(96.dp)
+                    .height(62.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                val meta = buildString {
+                    if (item.mediaType == MediaType.AUDIO && !item.artist.isNullOrBlank()) {
+                        append(item.artist)
+                        append(" • ")
+                    }
+                    append(FormatUtils.formatSize(item.sizeBytes))
+                    append(" • ")
+                    append(item.folderName)
+                }
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (isSelectionMode) {
+                Icon(
+                    imageVector = Icons.Default.CheckCircle,
+                    contentDescription = if (isSelected) "Selected" else "Not selected",
+                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.padding(8.dp)
+                )
+            } else {
+                IconButton(
+                    onClick = onMoreClick,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("media_more_${item.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Media options",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun MediaGridCard(
+    item: MediaItemModel,
+    imageLoader: ImageLoader,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onMoreClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .then(
+                if (isSelected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(16.dp))
+                else Modifier
+            )
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column {
+            MediaThumbnail(
+                item = item,
+                imageLoader = imageLoader,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 10f)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = FormatUtils.formatSize(item.sizeBytes),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onMoreClick, modifier = Modifier.minimumInteractiveComponentSize()) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "Options")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SortAndViewBar(
+    totalCount: Int,
+    sortField: SortField,
+    sortOrder: SortOrder,
+    layoutMode: ViewLayoutMode,
+    onSortChange: (SortField, SortOrder) -> Unit,
+    onLayoutToggle: () -> Unit
+) {
+    var showSortMenu by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = "$totalCount items",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                TextButton(
+                    onClick = { showSortMenu = true },
+                    modifier = Modifier.testTag("sort_button")
+                ) {
+                    Icon(Icons.Default.Sort, contentDescription = "Sort", modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("${sortField.name.lowercase().replaceFirstChar { it.uppercase() }} (${if (sortOrder == SortOrder.ASC) "↑" else "↓"})")
+                }
+                DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
+                    SortField.entries.forEach { field ->
+                        DropdownMenuItem(
+                            text = { Text(field.name.lowercase().replaceFirstChar { it.uppercase() }) },
+                            onClick = {
+                                val nextOrder = if (field == sortField && sortOrder == SortOrder.DESC) SortOrder.ASC else SortOrder.DESC
+                                onSortChange(field, nextOrder)
+                                showSortMenu = false
+                            }
+                        )
+                    }
+                }
+            }
+            IconButton(
+                onClick = onLayoutToggle,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("layout_toggle_button")
+            ) {
+                Icon(
+                    imageVector = if (layoutMode == ViewLayoutMode.LIST) Icons.Default.GridView else Icons.Default.ViewList,
+                    contentDescription = "Toggle grid or list view"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun MiniPlayerBar(
+    playbackState: PlaybackUiState,
+    onOpenPlayer: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onNext: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val item = playbackState.currentItem ?: return
+    val progress = if (playbackState.durationMs > 0L) {
+        (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onOpenPlayer)
+            .testTag("mini_player_bar"),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        tonalElevation = 6.dp
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (playbackState.audioOnlyMode || item.mediaType == MediaType.AUDIO) {
+                            Icons.Default.MusicNote
+                        } else Icons.Default.VideoFile,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${FormatUtils.formatDuration(playbackState.positionMs)} / ${FormatUtils.formatDuration(playbackState.durationMs)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = onTogglePlayPause,
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("mini_play_pause")
+                ) {
+                    Icon(
+                        imageVector = if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (playbackState.isPlaying) "Pause" else "Play"
+                    )
+                }
+                IconButton(
+                    onClick = onNext,
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("mini_next")
+                ) {
+                    Icon(Icons.Default.SkipNext, contentDescription = "Next")
+                }
+            }
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxWidth().height(2.5.dp),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+            )
+        }
+    }
+}
+
+@Composable
+fun PermissionOrEmptyCard(
+    hasPermission: Boolean,
+    title: String,
+    subtitle: String,
+    onRequestPermission: () -> Unit,
+    onOpenSingleFile: () -> Unit,
+    onOpenSafFolder: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = Icons.Default.FolderOpen,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(44.dp)
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(16.dp))
+            if (!hasPermission) {
+                Button(
+                    onClick = onRequestPermission,
+                    modifier = Modifier.fillMaxWidth().testTag("grant_permission_button")
+                ) {
+                    Text("Grant Media Access")
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onOpenSingleFile,
+                    modifier = Modifier.weight(1f).testTag("pick_file_button")
+                ) {
+                    Text("Open File")
+                }
+                OutlinedButton(
+                    onClick = onOpenSafFolder,
+                    modifier = Modifier.weight(1f).testTag("pick_folder_button")
+                ) {
+                    Text("Pick Folder")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MediaActionBottomSheet(
+    item: MediaItemModel,
+    isFavorite: Boolean,
+    onDismiss: () -> Unit,
+    onPlay: () -> Unit,
+    onPlayAudioOnly: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onAddToPlaylist: () -> Unit,
+    onMoveToVault: () -> Unit,
+    onExtractAudio: () -> Unit,
+    onRename: () -> Unit,
+    onCopy: () -> Unit,
+    onShare: () -> Unit,
+    onInspect: () -> Unit,
+    onDelete: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 24.dp)
+        ) {
+            Text(
+                text = item.displayName,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+            )
+            HorizontalDivider()
+            ListItem(
+                headlineContent = { Text("Play Now") },
+                leadingContent = { Icon(Icons.Default.PlayArrow, contentDescription = null) },
+                modifier = Modifier.clickable { onPlay(); onDismiss() }
+            )
+            if (item.mediaType == MediaType.VIDEO) {
+                ListItem(
+                    headlineContent = { Text("Play as Audio Only (Background)") },
+                    leadingContent = { Icon(Icons.Default.MusicNote, contentDescription = null) },
+                    modifier = Modifier.clickable { onPlayAudioOnly(); onDismiss() }
+                )
+                ListItem(
+                    headlineContent = { Text("Extract Audio Track (.m4a)") },
+                    leadingContent = { Icon(Icons.Default.AudioFile, contentDescription = null) },
+                    modifier = Modifier.clickable { onExtractAudio(); onDismiss() }
+                )
+            }
+            ListItem(
+                headlineContent = { Text(if (isFavorite) "Remove from Favorites" else "Add to Favorites") },
+                leadingContent = {
+                    Icon(
+                        if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        contentDescription = null,
+                        tint = if (isFavorite) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
+                    )
+                },
+                modifier = Modifier.clickable { onToggleFavorite(); onDismiss() }
+            )
+            ListItem(
+                headlineContent = { Text("Add to Playlist") },
+                leadingContent = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null) },
+                modifier = Modifier.clickable { onAddToPlaylist(); onDismiss() }
+            )
+            if (!item.isPrivate && !item.isNetworkStream) {
+                ListItem(
+                    headlineContent = { Text("Move to Private Vault (Encrypt)") },
+                    leadingContent = { Icon(Icons.Default.Lock, contentDescription = null) },
+                    modifier = Modifier.clickable { onMoveToVault(); onDismiss() }
+                )
+                ListItem(
+                    headlineContent = { Text("Rename") },
+                    leadingContent = { Icon(Icons.Default.DriveFileRenameOutline, contentDescription = null) },
+                    modifier = Modifier.clickable { onRename(); onDismiss() }
+                )
+                ListItem(
+                    headlineContent = { Text("Copy to PD Player Folder") },
+                    leadingContent = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                    modifier = Modifier.clickable { onCopy(); onDismiss() }
+                )
+                ListItem(
+                    headlineContent = { Text("Share") },
+                    leadingContent = { Icon(Icons.Default.Share, contentDescription = null) },
+                    modifier = Modifier.clickable { onShare(); onDismiss() }
+                )
+            }
+            ListItem(
+                headlineContent = { Text("Media Details & Codec Inspector") },
+                leadingContent = { Icon(Icons.Default.Info, contentDescription = null) },
+                modifier = Modifier.clickable { onInspect(); onDismiss() }
+            )
+            ListItem(
+                headlineContent = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                leadingContent = {
+                    Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                },
+                modifier = Modifier.clickable { onDelete(); onDismiss() }
+            )
+        }
+    }
+}
+
+@Composable
+fun MediaInspectorDialog(
+    info: MediaInspectorInfo,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Media Inspector") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                InspectorRow("Title", info.title)
+                InspectorRow("Container", info.containerFormat)
+                InspectorRow("MIME Type", info.mimeType.ifBlank { "N/A" })
+                InspectorRow("File Size", FormatUtils.formatSize(info.fileSizeBytes))
+                InspectorRow("Duration", FormatUtils.formatDuration(info.durationMs))
+                InspectorRow("Resolution", info.resolution)
+                InspectorRow("Frame Rate", info.frameRate)
+                InspectorRow("Video Codec", info.videoCodec)
+                InspectorRow("Video Bitrate", info.videoBitrate)
+                InspectorRow("Audio Codec", info.audioCodec)
+                InspectorRow("Audio Channels", info.audioChannels)
+                InspectorRow("Sample Rate", info.audioSampleRate)
+                InspectorRow("Audio Bitrate", info.audioBitrate)
+                InspectorRow(
+                    "Active Decoder",
+                    buildString {
+                        append(info.activeDecoderName)
+                        info.isHardwareAccelerated?.let { hw ->
+                            append(if (hw) " (HW)" else " (SW)")
+                        }
+                    }
+                )
+                InspectorRow("Location", info.pathOrUri)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
+}
+
+@Composable
+private fun InspectorRow(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+fun AddToPlaylistDialog(
+    playlists: List<PlaylistWithCount>,
+    onSelectPlaylist: (Long) -> Unit,
+    onCreateAndAdd: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var newName by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add to Playlist") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                playlists.forEach { pl ->
+                    ListItem(
+                        headlineContent = { Text(pl.name) },
+                        supportingContent = { Text("${pl.itemCount} items") },
+                        modifier = Modifier.clickable {
+                            onSelectPlaylist(pl.id)
+                            onDismiss()
+                        }
+                    )
+                }
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    label = { Text("New Playlist Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (newName.isNotBlank()) {
+                        onCreateAndAdd(newName.trim())
+                        onDismiss()
+                    }
+                },
+                enabled = newName.isNotBlank()
+            ) {
+                Text("Create & Add")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+fun RenameMediaDialog(
+    initialName: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var text by remember { mutableStateOf(initialName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Rename File") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text("Filename") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            Button(onClick = { onConfirm(text); onDismiss() }, enabled = text.isNotBlank()) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
