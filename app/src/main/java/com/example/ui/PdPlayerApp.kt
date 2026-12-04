@@ -230,9 +230,10 @@ fun PdPlayerApp(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            viewModel.playbackController.attachExternalSubtitle(uri)
-                .onSuccess { fmt -> viewModel.showMessage("Subtitle loaded ($fmt)") }
-                .onFailure { err -> viewModel.showMessage(err.message ?: "Unsupported subtitle") }
+            viewModel.playbackController.launchAttachExternalSubtitle(uri) { result ->
+                result.onSuccess { fmt -> viewModel.showMessage("Subtitle loaded ($fmt)") }
+                    .onFailure { err -> viewModel.showMessage(err.message ?: "Unsupported subtitle") }
+            }
         }
     }
 
@@ -269,21 +270,27 @@ fun PdPlayerApp(
         }
     }
 
-    // Lock-Screen Privacy FLAG_SECURE
-    DisposableEffect(activity, prefs.privacy.lockScreenPrivacyEnabled) {
-        if (prefs.privacy.lockScreenPrivacyEnabled) {
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentDest = backStackEntry?.destination
+    val isFullScreenPlayer = currentDest?.hasRoute<PdRoute.VideoPlayer>() == true ||
+        currentDest?.hasRoute<PdRoute.AudioPlayer>() == true
+    val isMainTabRoute = MAIN_TABS.any { tab -> currentDest?.hasRoute(tab.route::class) == true }
+    val isOnVaultRoute = currentDest?.hasRoute<PdRoute.PrivateVault>() == true
+    val isAppLockActive = prefs.privacy.appLockEnabled && prefs.privacy.hasPinConfigured && !isAppUnlocked
+    val shouldSecureWindow = prefs.privacy.lockScreenPrivacyEnabled ||
+        isAppLockActive ||
+        isOnVaultRoute ||
+        (playbackState.currentItem?.isPrivate == true)
+
+    // FLAG_SECURE on lock screen privacy, app lock gate, Private Vault screen, and private playback
+    DisposableEffect(activity, shouldSecureWindow) {
+        if (shouldSecureWindow) {
             activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
             activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
         onDispose { }
     }
-
-    val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentDest = backStackEntry?.destination
-    val isFullScreenPlayer = currentDest?.hasRoute<PdRoute.VideoPlayer>() == true ||
-        currentDest?.hasRoute<PdRoute.AudioPlayer>() == true
-    val isMainTabRoute = MAIN_TABS.any { tab -> currentDest?.hasRoute(tab.route::class) == true }
 
     LaunchedEffect(currentDest) {
         onVideoPlayerActiveChanged(currentDest?.hasRoute<PdRoute.VideoPlayer>() == true)
@@ -300,34 +307,45 @@ fun PdPlayerApp(
 
     PdPlayerTheme(themeStyle = prefs.themeStyle) {
         // App-Level PIN Lock Gate
-        if (prefs.privacy.appLockEnabled && prefs.privacy.hasPinConfigured && !isAppUnlocked) {
+        if (isAppLockActive) {
+            var appBiometricNotice by remember { mutableStateOf<String?>(null) }
             val appBiometricAvailable = remember(context) {
-                BiometricManager.from(context).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
+                BiometricManager.from(context).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
                     BiometricManager.BIOMETRIC_SUCCESS
             }
             fun launchAppBiometric() {
                 val fragActivity = context as? FragmentActivity ?: return
+                val cipher = viewModel.prepareBiometricAuthCipher()
+                if (cipher == null) {
+                    appBiometricNotice = "Hardware biometric key was reset or unavailable. Unlock using your PIN."
+                    return
+                }
                 val executor = ContextCompat.getMainExecutor(context)
                 val prompt = BiometricPrompt(
                     fragActivity,
                     executor,
                     object : BiometricPrompt.AuthenticationCallback() {
                         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                            viewModel.onBiometricUnlockSuccess()
+                            val unlocked = viewModel.onBiometricCryptoSuccess(result.cryptoObject?.cipher)
+                            if (!unlocked) {
+                                appBiometricNotice = "Biometrics changed on this device. Unlock using your PIN."
+                            }
                         }
                     }
                 )
                 val info = BiometricPrompt.PromptInfo.Builder()
                     .setTitle("Unlock PD Player")
-                    .setSubtitle("Verify biometrics to access your media library")
+                    .setSubtitle("Verify hardware biometrics to access your media library")
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
                     .setNegativeButtonText("Use PIN")
                     .build()
-                prompt.authenticate(info)
+                prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
             }
             Surface(modifier = Modifier.fillMaxSize()) {
                 VaultLockedPinView(
                     biometricAvailable = appBiometricAvailable && prefs.privacy.biometricEnabled,
-                    onVerifyPin = viewModel::verifyVaultPin,
+                    biometricNotice = appBiometricNotice,
+                    onVerifyPin = viewModel::verifyVaultPinDetailed,
                     onResetPinWithRecovery = viewModel::resetVaultPin,
                     onLaunchBiometric = ::launchAppBiometric,
                     title = "PD Player Locked"
@@ -738,7 +756,7 @@ fun PdPlayerApp(
                                 onUpdateSubtitleStyle = viewModel::updateSubtitles,
                                 onReapplySubtitleEncoding = { enc ->
                                     playbackState.externalSubtitleUri?.let { subUri ->
-                                        viewModel.playbackController.attachExternalSubtitle(subUri, enc)
+                                        viewModel.playbackController.launchAttachExternalSubtitle(subUri, enc)
                                     }
                                 },
                                 onSetAbA = { viewModel.playbackController.setAbPointA() },
@@ -758,7 +776,7 @@ fun PdPlayerApp(
                                 onSharePosition = { item, pos ->
                                     context.startActivity(Intent.createChooser(viewModel.buildSharePositionIntent(item, pos), "Share Playback Position"))
                                 },
-                                onVerifyPin = viewModel::verifyVaultPin,
+                                onVerifyPin = viewModel::verifyVaultPinDetailed,
                                 onRetry = { viewModel.playbackController.retryCurrentMedia() }
                             )
                         }
@@ -811,9 +829,10 @@ fun PdPlayerApp(
                                 allLibraryItems = libState.videos + libState.audios,
                                 onBack = { navController.popBackStack() },
                                 onSetupPin = viewModel::setupVaultPin,
-                                onVerifyPin = viewModel::verifyVaultPin,
+                                onVerifyPin = viewModel::verifyVaultPinDetailed,
                                 onResetPinWithRecovery = viewModel::resetVaultPin,
-                                onBiometricSuccess = viewModel::onBiometricUnlockSuccess,
+                                onPrepareBiometricCipher = viewModel::prepareBiometricAuthCipher,
+                                onBiometricCryptoSuccess = viewModel::onBiometricCryptoSuccess,
                                 onLockVault = viewModel::lockVault,
                                 onPlayPrivateItem = { item -> launchMediaPlayer(item, privateItems) },
                                 onMoveIntoVault = viewModel::moveToVault,
@@ -826,13 +845,15 @@ fun PdPlayerApp(
                             NetworkStreamScreen(
                                 streamHistory = streamHistory,
                                 wifiState = wifiState,
+                                sharableMedia = libState.videos + libState.audios,
                                 onBack = { navController.popBackStack() },
                                 onPlayUrl = { url, title ->
                                     viewModel.playNetworkStream(url, title)
                                     navController.navigate(PdRoute.VideoPlayer)
                                 },
                                 onDeleteHistory = viewModel::deleteStreamHistory,
-                                onToggleWifiServer = viewModel::toggleWifiTransferServer
+                                onStartWifiServer = viewModel::startWifiTransferServer,
+                                onStopWifiServer = viewModel::stopWifiTransferServer
                             )
                         }
 

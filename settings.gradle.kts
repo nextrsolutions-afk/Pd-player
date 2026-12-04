@@ -25,3 +25,6 @@ dependencyResolutionManagement {
 rootProject.name = "PD Player"
 
 include(":app")
+include(":pdplayer-core")
+include(":pdplayer-ui")
+include(":pdplayer-sample")

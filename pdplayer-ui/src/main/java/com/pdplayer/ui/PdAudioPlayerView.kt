@@ -1,0 +1,334 @@
+package com.pdplayer.ui
+
+import android.content.ContentUris
+import android.net.Uri
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.OndemandVideo
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.ImageLoader
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.pdplayer.core.PdMediaType
+import com.pdplayer.core.PdPlaybackState
+import com.pdplayer.core.PdRepeatMode
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PdAudioPlayerView(
+    playbackState: PdPlaybackState,
+    imageLoader: ImageLoader? = null,
+    fallbackArtworkPainter: Painter? = null,
+    onBack: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onNext: () -> Unit = {},
+    onPrevious: () -> Unit = {},
+    onToggleShuffle: () -> Unit = {},
+    onCycleRepeat: (PdRepeatMode) -> Unit = {},
+    onSetSpeed: (Float) -> Unit = {},
+    onStartSleepTimer: (Int) -> Unit = {},
+    onCancelSleepTimer: () -> Unit = {},
+    onJumpQueue: (Int) -> Unit = {},
+    onSwitchToVideo: () -> Unit = {},
+    onOpenEqualizer: (() -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val resolvedLoader = imageLoader ?: remember(context) { ImageLoader(context) }
+    val item = playbackState.currentItem
+    var showQueueSheet by remember { mutableStateOf(false) }
+    var showSpeedSleep by remember { mutableStateOf(false) }
+    var scrubMs by remember { mutableStateOf<Long?>(null) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("audio_player_screen")
+    ) {
+        TopAppBar(
+            title = { Text("Now Playing") },
+            navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+            },
+            actions = {
+                if (item?.mediaType == PdMediaType.VIDEO) {
+                    IconButton(onClick = onSwitchToVideo) {
+                        Icon(Icons.Default.OndemandVideo, contentDescription = "Switch to Video")
+                    }
+                }
+                if (onOpenEqualizer != null) {
+                    IconButton(onClick = onOpenEqualizer, modifier = Modifier.testTag("audio_eq_btn")) {
+                        Icon(Icons.Default.Equalizer, contentDescription = "Equalizer")
+                    }
+                }
+                IconButton(onClick = { showQueueSheet = true }) {
+                    Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Queue")
+                }
+            }
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceEvenly
+        ) {
+            val albumArtUri = remember(item?.albumId, item?.isPrivate) {
+                if (item != null && !item.isPrivate && item.albumId != null) {
+                    ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), item.albumId!!)
+                } else null
+            }
+            if (albumArtUri != null) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(albumArtUri)
+                        .size(512)
+                        .build(),
+                    imageLoader = resolvedLoader,
+                    placeholder = fallbackArtworkPainter,
+                    error = fallbackArtworkPainter,
+                    contentDescription = item?.title ?: "Audio cover",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(240.dp)
+                        .clip(RoundedCornerShape(28.dp))
+                )
+            } else if (fallbackArtworkPainter != null) {
+                Image(
+                    painter = fallbackArtworkPainter,
+                    contentDescription = item?.title ?: "Audio cover",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(240.dp)
+                        .clip(RoundedCornerShape(28.dp))
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(240.dp)
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primaryContainer,
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                )
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MusicNote,
+                        contentDescription = item?.title ?: "Audio cover",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(88.dp)
+                    )
+                }
+            }
+
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = item?.title ?: "No Track Selected",
+                    style = MaterialTheme.typography.headlineSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.size(4.dp))
+                Text(
+                    text = listOfNotNull(item?.artist, item?.album).joinToString(" • ")
+                        .ifBlank { item?.folderName ?: "PD Audio Engine" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            val dur = playbackState.durationMs.coerceAtLeast(1L)
+            val pos = (scrubMs ?: playbackState.positionMs).coerceIn(0L, dur)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Slider(
+                    value = pos.toFloat(),
+                    onValueChange = { scrubMs = it.toLong() },
+                    onValueChangeFinished = {
+                        scrubMs?.let { onSeekTo(it) }
+                        scrubMs = null
+                    },
+                    valueRange = 0f..dur.toFloat()
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(PdFormatUtils.formatDuration(pos), style = MaterialTheme.typography.labelMedium)
+                    Text(PdFormatUtils.formatDuration(dur), style = MaterialTheme.typography.labelMedium)
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onToggleShuffle) {
+                    Icon(
+                        Icons.Default.Shuffle,
+                        contentDescription = "Shuffle",
+                        tint = if (playbackState.shuffleEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onPrevious) {
+                    Icon(Icons.Default.SkipPrevious, contentDescription = "Previous", modifier = Modifier.size(36.dp))
+                }
+                FilledIconButton(
+                    onClick = onTogglePlayPause,
+                    modifier = Modifier.size(68.dp).testTag("audio_play_pause_btn")
+                ) {
+                    Icon(
+                        imageVector = if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
+                        modifier = Modifier.size(36.dp)
+                    )
+                }
+                IconButton(onClick = onNext) {
+                    Icon(Icons.Default.SkipNext, contentDescription = "Next", modifier = Modifier.size(36.dp))
+                }
+                IconButton(onClick = {
+                    val all = PdRepeatMode.entries
+                    val next = all[(all.indexOf(playbackState.repeatMode) + 1) % all.size]
+                    onCycleRepeat(next)
+                }) {
+                    Icon(
+                        imageVector = if (playbackState.repeatMode == PdRepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                        contentDescription = "Repeat",
+                        tint = if (playbackState.repeatMode != PdRepeatMode.OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FilledTonalButton(onClick = { showSpeedSleep = true }) {
+                    Icon(Icons.Default.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("${"%.2f".format(playbackState.playbackSpeed)}x")
+                }
+                FilledTonalButton(onClick = { showSpeedSleep = true }) {
+                    Icon(Icons.Default.Bedtime, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(playbackState.sleepTimerRemainingSec?.let { "${it / 60}m" } ?: "Sleep")
+                }
+                if (onOpenEqualizer != null) {
+                    FilledTonalButton(onClick = onOpenEqualizer) {
+                        Icon(Icons.Default.Equalizer, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("EQ")
+                    }
+                }
+            }
+        }
+    }
+
+    if (showQueueSheet) {
+        ModalBottomSheet(onDismissRequest = { showQueueSheet = false }) {
+            Text(
+                "Playback Queue (${playbackState.queue.size})",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+            )
+            LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+                itemsIndexed(playbackState.queue) { idx, qItem ->
+                    val current = idx == playbackState.currentIndex
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onJumpQueue(idx); showQueueSheet = false }
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${idx + 1}.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = qItem.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSpeedSleep) {
+        PdSpeedRepeatAndSleepSheet(
+            currentSpeed = playbackState.playbackSpeed,
+            repeatMode = playbackState.repeatMode,
+            sleepRemainingSec = playbackState.sleepTimerRemainingSec,
+            onSelectSpeed = onSetSpeed,
+            onSelectRepeat = onCycleRepeat,
+            onStartSleepTimer = onStartSleepTimer,
+            onCancelSleepTimer = onCancelSleepTimer,
+            onDismiss = { showSpeedSleep = false }
+        )
+    }
+}

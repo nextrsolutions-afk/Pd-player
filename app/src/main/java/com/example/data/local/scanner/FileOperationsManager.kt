@@ -266,11 +266,25 @@ class FileOperationsManager(
     }
 
     fun buildShareIntent(item: MediaItemModel): Intent {
+        require(!item.isPrivate && item.uri.scheme != "pdvault") {
+            "Encrypted Private Vault items cannot be shared directly; export from Vault first"
+        }
         val shareUri = if (item.uri.scheme == "file" && item.absolutePath != null) {
+            val sharedDir = File(context.cacheDir, "shared_media").apply {
+                if (!exists()) mkdirs()
+            }
+            val source = File(item.absolutePath)
+            val safeName = item.displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val stagedFile = File(sharedDir, safeName)
+            if (source.canonicalPath != stagedFile.canonicalPath && source.exists()) {
+                source.inputStream().use { inp ->
+                    stagedFile.outputStream().use { out -> inp.copyTo(out, 64 * 1024) }
+                }
+            }
             FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",
-                File(item.absolutePath)
+                stagedFile
             )
         } else {
             item.uri

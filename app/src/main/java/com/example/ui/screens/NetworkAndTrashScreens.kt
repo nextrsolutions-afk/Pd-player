@@ -25,21 +25,27 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,24 +58,44 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.db.NetworkStreamHistoryEntity
 import com.example.data.local.db.RecentlyDeletedEntity
+import com.example.domain.model.MediaItemModel
 import com.example.network.NetworkStreamValidator
 import com.example.network.QrCodeGenerator
 import com.example.network.WifiTransferState
 import com.example.ui.components.FormatUtils
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NetworkStreamScreen(
     streamHistory: List<NetworkStreamHistoryEntity>,
     wifiState: WifiTransferState,
+    sharableMedia: List<MediaItemModel> = emptyList(),
     onBack: () -> Unit,
     onPlayUrl: (String, String) -> Unit,
     onDeleteHistory: (String) -> Unit,
-    onToggleWifiServer: () -> Unit
+    onStartWifiServer: (Set<String>?) -> Unit = {},
+    onStopWifiServer: () -> Unit = {}
 ) {
     var urlText by remember { mutableStateOf("") }
     var titleText by remember { mutableStateOf("") }
     var urlError by remember { mutableStateOf<String?>(null) }
+    var showWifiConfirmDialog by remember { mutableStateOf(false) }
+    var shareAllNonPrivate by remember { mutableStateOf(true) }
+    var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var remainingExpirySec by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(wifiState.isRunning, wifiState.expiresAtMs) {
+        if (!wifiState.isRunning || wifiState.expiresAtMs <= 0L) {
+            remainingExpirySec = 0L
+        } else {
+            while (wifiState.isRunning) {
+                remainingExpirySec = ((wifiState.expiresAtMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+                delay(1000L)
+            }
+        }
+    }
+
     val qrBitmap = remember(wifiState.serverUrl) {
         wifiState.serverUrl?.let { QrCodeGenerator.generateQrBitmap(it, 420) }
     }
@@ -167,7 +193,7 @@ fun NetworkStreamScreen(
                                 Column {
                                     Text("Local Wi-Fi Media Server", style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        "Share local files over LAN without internet",
+                                        "Token-protected HTTP sharing on LAN • Auto-expires in 15m",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -176,15 +202,21 @@ fun NetworkStreamScreen(
                         }
 
                         FilledTonalButton(
-                            onClick = onToggleWifiServer,
+                            onClick = {
+                                if (wifiState.isRunning) {
+                                    onStopWifiServer()
+                                } else {
+                                    showWifiConfirmDialog = true
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth().testTag("wifi_server_toggle_btn")
                         ) {
-                            Text(if (wifiState.isRunning) "Stop Wi-Fi Server" else "Start Wi-Fi Transfer Server")
+                            Text(if (wifiState.isRunning) "Stop Wi-Fi Server" else "Configure & Start Wi-Fi Transfer")
                         }
 
                         if (wifiState.isRunning && wifiState.serverUrl != null) {
                             Text(
-                                text = "Open on another device on the same Wi-Fi:\n${wifiState.serverUrl}",
+                                text = "Tokenized URL (same Wi-Fi network):\n${wifiState.serverUrl}",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -198,7 +230,7 @@ fun NetworkStreamScreen(
                                 )
                             }
                             Text(
-                                text = "Sharing ${wifiState.sharedItemsCount} local items",
+                                text = "Sharing ${wifiState.sharedItemsCount} non-private items • Auto-stops in ${remainingExpirySec / 60}m ${remainingExpirySec % 60}s",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -240,6 +272,72 @@ fun NetworkStreamScreen(
                 }
             }
         }
+    }
+
+    if (showWifiConfirmDialog) {
+        val nonPrivate = remember(sharableMedia) { sharableMedia.filter { !it.isPrivate && !it.isNetworkStream } }
+        AlertDialog(
+            onDismissRequest = { showWifiConfirmDialog = false },
+            title = { Text("Start Local Wi-Fi Transfer?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Traffic on your local Wi-Fi uses unencrypted HTTP protected by a single-session token and expires automatically after 15 minutes. Private Vault files are always excluded.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { shareAllNonPrivate = true },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = shareAllNonPrivate, onClick = { shareAllNonPrivate = true })
+                        Text("All non-private library media (${nonPrivate.size})", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { shareAllNonPrivate = false },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = !shareAllNonPrivate, onClick = { shareAllNonPrivate = false })
+                        Text("Only selected items (${selectedUris.size})", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (!shareAllNonPrivate) {
+                        LazyColumn(modifier = Modifier.height(180.dp)) {
+                            items(nonPrivate.take(40), key = { it.uri.toString() }) { item ->
+                                val uriStr = item.uri.toString()
+                                val checked = uriStr in selectedUris
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            selectedUris = if (checked) selectedUris - uriStr else selectedUris + uriStr
+                                        },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = checked,
+                                        onCheckedChange = { c ->
+                                            selectedUris = if (c) selectedUris + uriStr else selectedUris - uriStr
+                                        }
+                                    )
+                                    Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onStartWifiServer(if (shareAllNonPrivate) null else selectedUris)
+                        showWifiConfirmDialog = false
+                    },
+                    enabled = shareAllNonPrivate || selectedUris.isNotEmpty()
+                ) { Text("Start Server") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showWifiConfirmDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 

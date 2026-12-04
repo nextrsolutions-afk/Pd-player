@@ -44,7 +44,9 @@ data class PrivacyConfig(
     val biometricEnabled: Boolean = true,
     val appLockTimeoutSeconds: Int = 30,
     val lockScreenPrivacyEnabled: Boolean = false,
-    val playbackPinLockEnabled: Boolean = false
+    val playbackPinLockEnabled: Boolean = false,
+    val failedPinAttempts: Int = 0,
+    val pinLockoutUntilMs: Long = 0L
 )
 
 data class PlayerPreferences(

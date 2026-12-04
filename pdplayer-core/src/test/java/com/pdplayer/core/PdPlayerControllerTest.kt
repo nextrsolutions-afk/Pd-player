@@ -1,0 +1,108 @@
+package com.pdplayer.core
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class PdPlayerControllerTest {
+
+    @Test
+    fun `PdPlayerController clamps playback speed, cycles rotation, updates repeat shuffle aspect ratio and releases cleanly`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val controller = PdPlayerController(context)
+
+        controller.setPlaybackSpeed(0.05f)
+        assertEquals(0.25f, controller.state.value.playbackSpeed, 0.001f)
+        controller.setPlaybackSpeed(8.0f)
+        assertEquals(4.0f, controller.state.value.playbackSpeed, 0.001f)
+        controller.setPlaybackSpeed(1.75f)
+        assertEquals(1.75f, controller.state.value.playbackSpeed, 0.001f)
+
+        controller.setRepeatMode(PdRepeatMode.ONE)
+        assertEquals(PdRepeatMode.ONE, controller.state.value.repeatMode)
+        controller.toggleShuffle()
+        assertTrue(controller.state.value.shuffleEnabled)
+
+        controller.setAspectRatio(PdAspectRatioMode.CROP)
+        assertEquals(PdAspectRatioMode.CROP, controller.state.value.aspectRatioMode)
+
+        repeat(4) { controller.rotateVideo90() }
+        assertEquals(0, controller.state.value.rotationDegrees)
+        controller.rotateVideo90()
+        assertEquals(90, controller.state.value.rotationDegrees)
+
+        controller.toggleAudioOnlyMode()
+        assertTrue(controller.state.value.audioOnlyMode)
+
+        assertEquals(17L, controller.computeFrameStepMs(60f))
+        assertEquals(42L, controller.computeFrameStepMs(24f))
+        assertEquals(33L, controller.computeFrameStepMs(0f))
+
+        controller.startSleepTimer(5)
+        assertTrue((controller.state.value.sleepTimerRemainingSec ?: 0) > 0)
+        controller.cancelSleepTimer()
+        assertNull(controller.state.value.sleepTimerRemainingSec)
+
+        controller.release()
+        assertThrows(IllegalStateException::class.java) {
+            controller.ensurePlayer()
+        }
+    }
+
+    @Test
+    fun `PdCoreMediaCodecSelector classifies hardware and software codec names accurately`() {
+        assertTrue(PdCoreMediaCodecSelector.isHardwareCodecName("c2.qti.avc.decoder"))
+        assertTrue(PdCoreMediaCodecSelector.isHardwareCodecName("OMX.Exynos.hevc.dec"))
+        assertFalse(PdCoreMediaCodecSelector.isHardwareCodecName("c2.android.avc.decoder"))
+        assertFalse(PdCoreMediaCodecSelector.isHardwareCodecName("OMX.google.h264.decoder"))
+        assertFalse(PdCoreMediaCodecSelector.isHardwareCodecName("OMX.vendor.sw.avc"))
+        assertFalse(PdCoreMediaCodecSelector.isHardwareCodecName("Standby".takeIf { false } ?: ""))
+    }
+
+    @Test
+    fun `PdSubtitleConverter parses SRT, ASS, SMI, MPL, SUB and applies VTT sync delay`() {
+        val srt = """
+            1
+            00:00:01,500 --> 00:00:03,000
+            <i>Hello</i> World
+        """.trimIndent()
+        val srtCues = PdSubtitleConverter.parseToCues(srt, "srt")
+        assertEquals(1, srtCues.size)
+        assertEquals(1500L, srtCues[0].startMs)
+        assertEquals("Hello World", srtCues[0].text)
+
+        val vtt = PdSubtitleConverter.convertToWebVtt(srt, "srt", delayMs = 1000L)
+        assertTrue(vtt.startsWith("WEBVTT"))
+        assertTrue(vtt.contains("00:00:02.500 --> 00:00:04.000"))
+
+        val ass = "Dialogue: 0,0:00:05.50,0:00:07.25,Default,,0,0,0,,{\\b1}Line1\\NLine2"
+        val assCues = PdSubtitleConverter.parseToCues(ass, "ass")
+        assertEquals(1, assCues.size)
+        assertEquals(5500L, assCues[0].startMs)
+        assertEquals("Line1\nLine2", assCues[0].text)
+
+        val mpl = "[10][35]First line|Second line"
+        val mplCues = PdSubtitleConverter.parseToCues(mpl, "mpl")
+        assertEquals(1, mplCues.size)
+        assertEquals(1000L, mplCues[0].startMs)
+        assertEquals(3500L, mplCues[0].endMs)
+        assertEquals("First line\nSecond line", mplCues[0].text)
+
+        val microDvd = "{25}{75}Frame subtitle"
+        val subCues = PdSubtitleConverter.parseToCues(microDvd, "sub")
+        assertEquals(1, subCues.size)
+        assertEquals(1000L, subCues[0].startMs)
+        assertEquals(3000L, subCues[0].endMs)
+    }
+}

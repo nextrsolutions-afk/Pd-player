@@ -88,6 +88,8 @@ class PreferencesRepository(private val context: Context) {
         val PIN_SALT = stringPreferencesKey("pin_salt")
         val RECOVERY_HASH = stringPreferencesKey("recovery_hash")
         val RECOVERY_SALT = stringPreferencesKey("recovery_salt")
+        val FAILED_PIN_ATTEMPTS = intPreferencesKey("failed_pin_attempts")
+        val PIN_LOCKOUT_UNTIL_MS = longPreferencesKey("pin_lockout_until_ms")
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
         val APP_LOCK_TIMEOUT = intPreferencesKey("app_lock_timeout")
@@ -162,7 +164,9 @@ class PreferencesRepository(private val context: Context) {
                 biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: true,
                 appLockTimeoutSeconds = prefs[Keys.APP_LOCK_TIMEOUT] ?: 30,
                 lockScreenPrivacyEnabled = prefs[Keys.LOCKSCREEN_PRIVACY] ?: false,
-                playbackPinLockEnabled = prefs[Keys.PLAYBACK_PIN_LOCK] ?: false
+                playbackPinLockEnabled = prefs[Keys.PLAYBACK_PIN_LOCK] ?: false,
+                failedPinAttempts = prefs[Keys.FAILED_PIN_ATTEMPTS] ?: 0,
+                pinLockoutUntilMs = prefs[Keys.PIN_LOCKOUT_UNTIL_MS] ?: 0L
             )
         )
     }
@@ -267,6 +271,8 @@ class PreferencesRepository(private val context: Context) {
         context.pdDataStore.edit { p ->
             p[Keys.PIN_HASH] = pinHash
             p[Keys.PIN_SALT] = pinSalt
+            p[Keys.FAILED_PIN_ATTEMPTS] = 0
+            p[Keys.PIN_LOCKOUT_UNTIL_MS] = 0L
             if (recoveryHash != null && recoverySalt != null) {
                 p[Keys.RECOVERY_HASH] = recoveryHash
                 p[Keys.RECOVERY_SALT] = recoverySalt
@@ -280,6 +286,8 @@ class PreferencesRepository(private val context: Context) {
             p.remove(Keys.PIN_SALT)
             p.remove(Keys.RECOVERY_HASH)
             p.remove(Keys.RECOVERY_SALT)
+            p[Keys.FAILED_PIN_ATTEMPTS] = 0
+            p[Keys.PIN_LOCKOUT_UNTIL_MS] = 0L
             p[Keys.APP_LOCK_ENABLED] = false
             p[Keys.PLAYBACK_PIN_LOCK] = false
         }
@@ -297,6 +305,18 @@ class PreferencesRepository(private val context: Context) {
         val hash = prefs[Keys.RECOVERY_HASH]
         val salt = prefs[Keys.RECOVERY_SALT]
         return if (!hash.isNullOrEmpty() && !salt.isNullOrEmpty()) hash to salt else null
+    }
+
+    suspend fun getPinLockoutState(): Pair<Int, Long> {
+        val prefs = context.pdDataStore.data.first()
+        return (prefs[Keys.FAILED_PIN_ATTEMPTS] ?: 0) to (prefs[Keys.PIN_LOCKOUT_UNTIL_MS] ?: 0L)
+    }
+
+    suspend fun updatePinLockoutState(failedAttempts: Int, lockoutUntilMs: Long) {
+        context.pdDataStore.edit { p ->
+            p[Keys.FAILED_PIN_ATTEMPTS] = failedAttempts
+            p[Keys.PIN_LOCKOUT_UNTIL_MS] = lockoutUntilMs
+        }
     }
 
     suspend fun updatePrivacyFlags(

@@ -327,12 +327,19 @@ class MediaAndDatabaseRobolectricTest {
                 if (serverUrl != null) return@repeat
                 delay(25)
             }
-            assertNotNull(serverUrl)
+            val token = server.state.value.sessionToken
+            assertNotNull(token)
             val port = Uri.parse(serverUrl!!).port
             assertTrue(port > 0)
 
-            // Test GET / index HTML & headers
-            val idxConn = java.net.URL("http://127.0.0.1:$port/").openConnection() as java.net.HttpURLConnection
+            // Unauthenticated GET / -> 401 Unauthorized
+            val unauthConn = java.net.URL("http://127.0.0.1:$port/").openConnection() as java.net.HttpURLConnection
+            unauthConn.requestMethod = "GET"
+            assertEquals(401, unauthConn.responseCode)
+            unauthConn.disconnect()
+
+            // Test GET / index HTML & headers with session token
+            val idxConn = java.net.URL("http://127.0.0.1:$port/?token=$token").openConnection() as java.net.HttpURLConnection
             idxConn.requestMethod = "GET"
             assertEquals(200, idxConn.responseCode)
             assertEquals("nosniff", idxConn.getHeaderField("X-Content-Type-Options"))
@@ -341,8 +348,9 @@ class MediaAndDatabaseRobolectricTest {
             assertTrue(html.contains("wifi_share_test.mp4"))
             idxConn.disconnect()
 
-            // Test GET /media/0 with Range header -> 206 Partial Content
+            // Test GET /media/0 with Range header + Authorization Bearer -> 206 Partial Content
             val rangeConn = java.net.URL("http://127.0.0.1:$port/media/0").openConnection() as java.net.HttpURLConnection
+            rangeConn.setRequestProperty("Authorization", "Bearer $token")
             rangeConn.setRequestProperty("Range", "bytes=5-14")
             assertEquals(206, rangeConn.responseCode)
             assertEquals("bytes 5-14/${sampleBytes.size}", rangeConn.getHeaderField("Content-Range"))
@@ -350,8 +358,8 @@ class MediaAndDatabaseRobolectricTest {
             assertEquals("56789ABCDE", String(chunk, Charsets.UTF_8))
             rangeConn.disconnect()
 
-            // Test POST / -> 405 Method Not Allowed
-            val postConn = java.net.URL("http://127.0.0.1:$port/").openConnection() as java.net.HttpURLConnection
+            // Test POST / with valid token -> 405 Method Not Allowed
+            val postConn = java.net.URL("http://127.0.0.1:$port/?token=$token").openConnection() as java.net.HttpURLConnection
             postConn.requestMethod = "POST"
             postConn.doOutput = true
             assertEquals(405, postConn.responseCode)

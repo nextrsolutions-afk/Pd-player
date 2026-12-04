@@ -44,10 +44,15 @@ import javax.crypto.SecretKey
 @Config(sdk = [36])
 class PlaybackAndVaultRobolectricTest {
 
-    private fun testKeyProvider(ctrKey: SecretKey, gcmKey: SecretKey): VaultKeyProvider =
+    private fun testKeyProvider(
+        ctrKey: SecretKey,
+        gcmKey: SecretKey,
+        masterWrapKey: SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    ): VaultKeyProvider =
         object : VaultKeyProvider {
             override fun getOrCreateMasterKey(): SecretKey = ctrKey
             override fun getOrCreateGcmMasterKey(): SecretKey = gcmKey
+            override fun getOrCreateVaultMasterWrapKey(): SecretKey = masterWrapKey
         }
 
     @Test
@@ -148,7 +153,10 @@ class PlaybackAndVaultRobolectricTest {
 
             val insertedId = vault.moveToVault(item).getOrThrow()
             val entity = db.privateMediaDao().getPrivateMediaById(insertedId)!!
-            assertEquals(VaultCrypto.SCHEME_GCM_CHUNKED_V2, entity.encryptionScheme)
+            assertEquals(VaultCrypto.SCHEME_GCM_DEK_V3, entity.encryptionScheme)
+            assertTrue(entity.fileUuid.isNotBlank())
+            assertTrue(entity.wrappedKeyHex.isNotBlank())
+            assertTrue(entity.wrapIvHex.isNotBlank())
             assertEquals(payload.size.toLong(), entity.sizeBytes)
             assertEquals(VaultCrypto.DEFAULT_GCM_CHUNK_SIZE, entity.chunkSizeBytes)
 
@@ -262,7 +270,10 @@ class PlaybackAndVaultRobolectricTest {
         assertFalse(legacyFile.exists())
 
         val upgraded = db.privateMediaDao().getPrivateMediaById(legacyId)!!
-        assertEquals(VaultCrypto.SCHEME_GCM_CHUNKED_V2, upgraded.encryptionScheme)
+        assertEquals(VaultCrypto.SCHEME_GCM_DEK_V3, upgraded.encryptionScheme)
+        assertTrue(upgraded.fileUuid.isNotBlank())
+        assertTrue(upgraded.wrappedKeyHex.isNotBlank())
+        assertTrue(upgraded.wrapIvHex.isNotBlank())
         assertEquals(plaintext.size.toLong(), upgraded.sizeBytes)
 
         val ds = VaultEncryptedDataSource(

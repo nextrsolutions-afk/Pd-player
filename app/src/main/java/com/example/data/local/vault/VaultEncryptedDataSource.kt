@@ -16,9 +16,9 @@ import javax.crypto.Cipher
 import javax.crypto.SecretKey
 
 /**
- * Custom Media3 DataSource that streams AES-256-GCM (chunked) and legacy AES-256-CTR
- * encrypted private vault files directly in memory with random-access seek support and
- * zero plaintext temp files on disk.
+ * Custom Media3 DataSource that streams AES-256-GCM V3 (per-file DEK), V2 (chunked GCM),
+ * and legacy V1 AES-256-CTR encrypted private vault files directly in memory with random-access
+ * seek support and zero plaintext temp files on disk.
  *
  * URI format: pdvault://media/<vaultEntityId>
  */
@@ -46,12 +46,12 @@ class VaultEncryptedDataSource(
     private var opened = false
     private var bytesRemaining: Long = 0
 
-    // Legacy V1 CTR state
-    private var isGcmChunked = false
+    private var activeScheme: String = VaultCrypto.SCHEME_CTR_V1
     private var ctrCipher: Cipher? = null
 
-    // V2 Chunked GCM state
+    // V2 / V3 Chunked GCM state
     private var gcmKey: SecretKey? = null
+    private var v3FileUuid: String = ""
     private var gcmNoncePrefix: ByteArray? = null
     private var gcmChunkSize: Int = VaultCrypto.DEFAULT_GCM_CHUNK_SIZE
     private var gcmPlaintextTotalSize: Long = 0L
@@ -83,9 +83,9 @@ class VaultEncryptedDataSource(
 
         val randomFile = RandomAccessFile(file, "r")
         raf = randomFile
+        activeScheme = entity.encryptionScheme
 
-        if (entity.encryptionScheme == VaultCrypto.SCHEME_GCM_CHUNKED_V2) {
-            isGcmChunked = true
+        if (activeScheme == VaultCrypto.SCHEME_GCM_DEK_V3 || activeScheme == VaultCrypto.SCHEME_GCM_CHUNKED_V2) {
             val chunkSize = entity.chunkSizeBytes.takeIf { it > 0 } ?: VaultCrypto.DEFAULT_GCM_CHUNK_SIZE
             val encFileLength = file.length()
             val encStride = chunkSize.toLong() + VaultCrypto.GCM_TAG_BYTES
@@ -123,7 +123,30 @@ class VaultEncryptedDataSource(
                 throw IOException("Position ${dataSpec.position} past end of vault file $plaintextTotal")
             }
 
-            gcmKey = keyProvider.getOrCreateGcmMasterKey()
+            try {
+                if (activeScheme == VaultCrypto.SCHEME_GCM_DEK_V3) {
+                    val masterWrapKey = keyProvider.getOrCreateVaultMasterWrapKey()
+                    gcmKey = VaultCrypto.unwrapFileDek(
+                        masterWrapKey = masterWrapKey,
+                        wrappedKeyBytes = VaultCrypto.hexToBytes(entity.wrappedKeyHex),
+                        wrapIvBytes = VaultCrypto.hexToBytes(entity.wrapIvHex),
+                        fileUuid = entity.fileUuid
+                    )
+                    v3FileUuid = entity.fileUuid
+                } else {
+                    gcmKey = keyProvider.getOrCreateGcmMasterKey()
+                    v3FileUuid = ""
+                }
+            } catch (e: VaultKeyInvalidatedException) {
+                randomFile.close()
+                raf = null
+                throw IOException("Vault master key invalidated; unlock or re-import required", e)
+            } catch (e: Exception) {
+                randomFile.close()
+                raf = null
+                throw IOException("Failed to initialize vault key", e)
+            }
+
             gcmNoncePrefix = VaultCrypto.hexToBytes(entity.ivHex)
             gcmChunkSize = chunkSize
             gcmPlaintextTotalSize = plaintextTotal
@@ -139,7 +162,6 @@ class VaultEncryptedDataSource(
                 available
             }
         } else {
-            isGcmChunked = false
             val fileLength = file.length()
             if (dataSpec.position > fileLength) {
                 randomFile.close()
@@ -181,11 +203,16 @@ class VaultEncryptedDataSource(
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (!isVaultUnlocked()) {
+            VaultCrypto.zeroize(cachedChunkPlaintext)
+            cachedChunkPlaintext = null
+            throw IOException("Private vault was locked during playback")
+        }
         if (length == 0) return 0
         if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
         val file = raf ?: return C.RESULT_END_OF_INPUT
 
-        return if (isGcmChunked) {
+        return if (activeScheme == VaultCrypto.SCHEME_GCM_DEK_V3 || activeScheme == VaultCrypto.SCHEME_GCM_CHUNKED_V2) {
             readGcmChunked(file, buffer, offset, length)
         } else {
             readCtrLegacy(file, buffer, offset, length)
@@ -201,6 +228,9 @@ class VaultEncryptedDataSource(
         val chunkPlaintext = if (cachedChunkIndex == chunkIdx && cachedChunkPlaintext != null) {
             cachedChunkPlaintext!!
         } else {
+            VaultCrypto.zeroize(cachedChunkPlaintext)
+            cachedChunkPlaintext = null
+
             val isFinalChunk = (chunkIdx == gcmTotalChunks - 1L)
             val ptChunkLen = if (isFinalChunk) {
                 (gcmPlaintextTotalSize - chunkIdx * gcmChunkSize.toLong()).toInt()
@@ -214,14 +244,26 @@ class VaultEncryptedDataSource(
             try {
                 file.seek(physOffset)
                 file.readFully(encBuf, 0, encChunkLen)
-                val decrypted = VaultCrypto.decryptGcmChunk(
-                    key = key,
-                    noncePrefix = noncePrefix,
-                    chunkIndex = chunkIdx,
-                    ciphertextWithTag = encBuf,
-                    length = encChunkLen,
-                    isFinalChunk = isFinalChunk
-                )
+                val decrypted = if (activeScheme == VaultCrypto.SCHEME_GCM_DEK_V3) {
+                    VaultCrypto.decryptGcmChunkV3(
+                        fileDek = key,
+                        fileUuid = v3FileUuid,
+                        noncePrefix = noncePrefix,
+                        chunkIndex = chunkIdx,
+                        ciphertextWithTag = encBuf,
+                        length = encChunkLen,
+                        isFinalChunk = isFinalChunk
+                    )
+                } else {
+                    VaultCrypto.decryptGcmChunk(
+                        key = key,
+                        noncePrefix = noncePrefix,
+                        chunkIndex = chunkIdx,
+                        ciphertextWithTag = encBuf,
+                        length = encChunkLen,
+                        isFinalChunk = isFinalChunk
+                    )
+                }
                 cachedChunkIndex = chunkIdx
                 cachedChunkPlaintext = decrypted
                 decrypted
@@ -254,6 +296,7 @@ class VaultEncryptedDataSource(
         val decrypted = activeCipher.update(encryptedBuf, 0, bytesRead)
         if (decrypted != null && decrypted.isNotEmpty()) {
             System.arraycopy(decrypted, 0, buffer, offset, decrypted.size)
+            VaultCrypto.zeroize(decrypted)
         }
         bytesRemaining -= bytesRead
         bytesTransferred(bytesRead)
@@ -265,9 +308,13 @@ class VaultEncryptedDataSource(
     override fun close() {
         uri = null
         ctrCipher = null
+        runCatching { gcmKey?.destroy() }
         gcmKey = null
+        VaultCrypto.zeroize(gcmNoncePrefix)
         gcmNoncePrefix = null
+        v3FileUuid = ""
         cachedChunkIndex = -1L
+        VaultCrypto.zeroize(cachedChunkPlaintext)
         cachedChunkPlaintext = null
         try {
             raf?.close()

@@ -38,10 +38,6 @@ class PdPlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val app = application as PdPlayerApplication
-        val prefs = kotlinx.coroutines.runBlocking {
-            app.container.preferencesRepository.preferencesFlow.first()
-        }
-        app.container.activeDecoderMode = prefs.decoderMode
 
         val dataSourceFactory = buildCompositeDataSourceFactory(app)
         val renderersFactory = PdRenderersFactory(
@@ -51,12 +47,7 @@ class PdPlaybackService : MediaSessionService() {
         )
 
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                if (prefs.lowMemoryMode) 8_000 else 15_000,
-                if (prefs.lowMemoryMode) 20_000 else 50_000,
-                1_500,
-                3_000
-            )
+            .setBufferDurationsMs(15_000, 50_000, 1_500, 3_000)
             .build()
 
         val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
@@ -113,8 +104,7 @@ class PdPlaybackService : MediaSessionService() {
             }
         })
 
-        app.container.balanceAndBoostAudioProcessor.updateConfig(prefs.audioFx)
-        app.container.latestAudioFxConfig = prefs.audioFx
+        app.container.balanceAndBoostAudioProcessor.updateConfig(app.container.latestAudioFxConfig)
 
         val sessionIntent = PendingIntent.getActivity(
             this,
@@ -138,7 +128,12 @@ class PdPlaybackService : MediaSessionService() {
         app.container.activeServicePlayer = exoPlayer
 
         serviceScope.launch {
+            var initializedDecoder = false
             app.container.preferencesRepository.preferencesFlow.collect { updatedPrefs ->
+                if (!initializedDecoder) {
+                    app.container.activeDecoderMode = updatedPrefs.decoderMode
+                    initializedDecoder = true
+                }
                 app.container.latestAudioFxConfig = updatedPrefs.audioFx
                 app.container.balanceAndBoostAudioProcessor.updateConfig(updatedPrefs.audioFx)
                 app.container.audioEffectController.applyConfig(updatedPrefs.audioFx)

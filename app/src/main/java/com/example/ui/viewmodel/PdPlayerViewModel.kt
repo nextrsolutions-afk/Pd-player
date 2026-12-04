@@ -4,10 +4,12 @@ import android.app.Application
 import android.content.IntentSender
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.example.PdPlayerApplication
 import com.example.data.local.db.CustomEqProfileEntity
 import com.example.data.local.scanner.DeleteOutcome
+import com.example.data.local.vault.PinVerificationResult
 import com.example.domain.model.AspectRatioMode
 import com.example.domain.model.AudioFxConfig
 import com.example.domain.model.DecoderMode
@@ -35,6 +37,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import javax.crypto.Cipher
 
 data class LibraryUiState(
     val isScanning: Boolean = false,
@@ -51,7 +54,10 @@ data class LibraryUiState(
     val snackbarMessage: String? = null
 )
 
-class PdPlayerViewModel(application: Application) : AndroidViewModel(application) {
+class PdPlayerViewModel(
+    application: Application,
+    private val savedStateHandle: SavedStateHandle
+) : AndroidViewModel(application) {
 
     private val app = application as PdPlayerApplication
     private val container = app.container
@@ -83,8 +89,13 @@ class PdPlayerViewModel(application: Application) : AndroidViewModel(application
     val isVaultUnlocked = vaultManager.isVaultUnlocked
     val isAppUnlocked = vaultManager.isAppUnlocked
 
-    private val _libraryState = MutableStateFlow(LibraryUiState())
+    private val _libraryState = MutableStateFlow(
+        LibraryUiState(searchQuery = savedStateHandle.get<String>(KEY_SEARCH_QUERY).orEmpty())
+    )
     val libraryState: StateFlow<LibraryUiState> = _libraryState.asStateFlow()
+
+    val savedResumeUri: String?
+        get() = savedStateHandle.get<String>(KEY_LAST_MEDIA_URI)
 
     private var scanJob: Job? = null
 
@@ -99,7 +110,7 @@ class PdPlayerViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             isVaultUnlocked.collect { unlocked ->
                 if (unlocked) {
-                    vaultManager.migrateLegacyCtrFiles()
+                    vaultManager.migrateLegacyVaultFiles()
                 }
             }
         }
@@ -147,6 +158,7 @@ class PdPlayerViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun updateSearchQuery(query: String) {
+        savedStateHandle[KEY_SEARCH_QUERY] = query
         _libraryState.update { it.copy(searchQuery = query) }
     }
 
@@ -190,6 +202,9 @@ class PdPlayerViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun playItem(item: MediaItemModel, queue: List<MediaItemModel> = listOf(item), audioOnly: Boolean = false) {
+        if (!item.isPrivate) {
+            savedStateHandle[KEY_LAST_MEDIA_URI] = item.uri.toString()
+        }
         playbackController.playMedia(item, queue, audioOnly = audioOnly || item.mediaType == MediaType.AUDIO)
     }
 
@@ -385,12 +400,15 @@ class PdPlayerViewModel(application: Application) : AndroidViewModel(application
 
     suspend fun verifyVaultPin(pin: String): Boolean = vaultManager.verifyPin(pin)
 
+    suspend fun verifyVaultPinDetailed(pin: String): PinVerificationResult = vaultManager.verifyPinDetailed(pin)
+
     suspend fun resetVaultPin(recoveryPhrase: String, newPin: String): Boolean =
         vaultManager.resetPinWithRecoveryPhrase(recoveryPhrase, newPin)
 
-    fun onBiometricUnlockSuccess() {
-        vaultManager.markBiometricSuccess()
-    }
+    fun prepareBiometricAuthCipher(): Cipher? = vaultManager.prepareBiometricAuthCipher()
+
+    fun onBiometricCryptoSuccess(cipher: Cipher?): Boolean =
+        vaultManager.verifyBiometricCryptoAndUnlock(cipher)
 
     fun lockVault() = vaultManager.lockVault()
     fun onAppBackgrounded() = vaultManager.onAppBackgrounded()
@@ -524,13 +542,27 @@ class PdPlayerViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { repo.deleteNetworkStream(url) }
     }
 
+    fun startWifiTransferServer(selectedUris: Set<String>? = null) {
+        val allNonPrivate = (_libraryState.value.videos + _libraryState.value.audios)
+            .filter { !it.isPrivate && !it.isNetworkStream }
+        val items = if (selectedUris.isNullOrEmpty()) {
+            allNonPrivate
+        } else {
+            allNonPrivate.filter { it.uri.toString() in selectedUris }
+        }
+        container.wifiTransferServer.start(items)
+    }
+
+    fun stopWifiTransferServer() {
+        container.wifiTransferServer.stop()
+    }
+
     fun toggleWifiTransferServer() {
         val current = wifiTransferState.value
         if (current.isRunning) {
-            container.wifiTransferServer.stop()
+            stopWifiTransferServer()
         } else {
-            val all = _libraryState.value.videos + _libraryState.value.audios
-            container.wifiTransferServer.start(all)
+            startWifiTransferServer(null)
         }
     }
 
@@ -682,5 +714,10 @@ class PdPlayerViewModel(application: Application) : AndroidViewModel(application
         }
         return if (sortOrder == SortOrder.ASC) filtered.sortedWith(comparator)
         else filtered.sortedWith(comparator.reversed())
+    }
+
+    companion object {
+        private const val KEY_SEARCH_QUERY = "pd_search_query"
+        private const val KEY_LAST_MEDIA_URI = "pd_last_media_uri"
     }
 }

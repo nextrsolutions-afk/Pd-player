@@ -1,0 +1,46 @@
+# PD Player — Multi-Module Architecture & Modularization Report
+
+## 1. Module Dependency Graph
+
+```
+        +-------------------+          +-------------------+
+        |       :app        |          |  :pdplayer-sample |
+        | Full PD Player    |          | Minimal SDK Demo  |
+        | Room/Vault/Wi-Fi  |          | Local/HTTPS/Subs  |
+        +---------+---------+          +---------+---------+
+                  |                              |
+                  |  implementation              | implementation
+                  v                              v
+        +-------------------+          +-------------------+
+        |   :pdplayer-ui    |--------->|  :pdplayer-core   |
+        | Compose Player UI |   api    | Headless Media3   |
+        | Sheets / Gestures |          | AudioFX/Sub/Codec |
+        +-------------------+          +-------------------+
+```
+
+---
+
+## 2. Module Responsibilities
+
+### `:pdplayer-core` (`com.pdplayer.core`)
+Zero UI, zero Room, zero Vault, zero Activity dependencies. Provides reusable playback primitives:
+- **`PdPlayerModels.kt`**: SDK-public immutable models (`PdMediaItem`, `PdPlaybackState`, `PdDecoderMode`, `PdAspectRatioMode`, `PdRepeatMode`, `PdTrackInfo`, `PdDecoderTelemetry`, `PdAudioFxConfig`, `PdAudioEffectCapabilities`, `PdGestureConfig`, `PdSubtitleStyleConfig`, `PdPlaybackUiConfig`, `PdPlayerConfig`), sealed `PdPlayerError` (`SourceError`, `DecoderError`, `NetworkError`, `UnexpectedError`), and `PdPlayerEvent` (`PlaybackStarted`, `PlaybackEnded`, `DecoderInitialized`, `ErrorOccurred`, `FrameStepped`).
+- **`PdPlayerController.kt`**: Headless lifecycle-managed Media3 controller supporting standalone in-process `ExoPlayer` creation (`ensurePlayer()`) or attachment to an external `Player` (`attachExternalPlayer()`, e.g., `MediaController` from a `MediaSessionService`), speed clamping (`0.25f..4.0f`), frame-step calculation, A-B repeat loop, sleep timer, track selection, external subtitle attach/delay, audio processor + Android AudioEffect binding, and explicit `release()`.
+- **`PdDecoderSelector.kt`**: `PdCoreMediaCodecSelector` (AUTO / HARDWARE / SOFTWARE codec ordering + `isHardwareCodecName` / `getSupportedHardwareDecodersSummary`) and `open class PdCoreRenderersFactory`.
+- **`PdAudioEffectEngine.kt`**: `PdBalanceAndBoostAudioProcessor` (PCM-16 mono downmix, stereo L/R balance, treble shelf, soft-clipped volume boost) and `PdAudioEffectController` (`Equalizer`, `BassBoost`, `Virtualizer`).
+- **`PdSubtitleEngine.kt`**: `PdSubtitleConverter` (`SRT`, `VTT`, `ASS/SSA`, `SMI`, `MPL`, `SUB`, `TXT` -> WebVTT with timestamp shifting) and `PdSubtitleEngine` (file format detection, binary VobSub `.idx`/`.sub` rejection, encoding transcoding).
+- **`PdVideoFrameAndAudioTools.kt`**: Frame capture to MediaStore Pictures and direct AAC/M4A track extraction to MediaStore Music.
+
+### `:pdplayer-ui` (`com.pdplayer.ui`)
+Depends strictly on `api(project(":pdplayer-core"))`, Material 3, Media3 UI, and Coil (zero `:app` or database imports):
+- **`PdVideoPlayerView.kt`**: Reusable MX-style video player surface with `PlayerView` integration, brightness/volume vertical edge swipes, horizontal seek gesture with time HUD, double-tap seek/play-pause, pinch-to-zoom & pan, long-press temporary speed boost, subtitle swipe height adjustment, Screen Lock & Kids Lock (ripple effects + 4-corner/long-press unlock), Picture-in-Picture params + `RemoteAction` broadcast controls (`ContextCompat.RECEIVER_NOT_EXPORTED`), error retry / SW-decoder fallback card, and optional `pinUnlockDialog` composable slot.
+- **`PdAudioPlayerView.kt`**: Reusable Material 3 audio player view with queue bottom sheet, album art loader (`ImageLoader?` + `Painter?` fallback), shuffle/repeat/speed controls.
+- **`PdPlayerSheets.kt`**: Reusable bottom sheets (`PdTrackAndDecoderSheet`, `PdSubtitleSyncAndStyleSheet`, `PdSpeedRepeatAndSleepSheet`).
+- **`PdFormatUtils.kt`**: Duration formatting helper.
+
+### `:app` (`com.example` / `applicationId = com.aistudio.pdplayer.kxmzqr`)
+Consumes `:pdplayer-core` and `:pdplayer-ui` via typealiases/delegation wrappers and clean mappers (`PdCoreMappers.kt`) without duplicating core playback/subtitle/UI logic:
+- Adds library scanning (`MediaStoreScanner` + SAF), Room (`PdPlayerDatabase` v3), DataStore (`PreferencesRepository`), Encrypted Private Vault (`PrivacyVaultManager`, `VaultCrypto`, `VaultEncryptedDataSource`), `PdPlaybackService` (`MediaSessionService`), `WifiTransferServer`, Trash recovery, EQ profiles, and full multi-tab adaptive navigation (`PdPlayerApp` + `PdPlayerViewModel`).
+
+### `:pdplayer-sample` (`com.pdplayer.sample`)
+Minimal standalone application proving third-party drop-in reuse of `:pdplayer-core` + `:pdplayer-ui` (`SampleMainActivity.kt` with local video/audio picker, external subtitle picker, HTTPS test stream button, decoder mode chips, and clean `PdPlayerController.release()` on `onDestroy()`).

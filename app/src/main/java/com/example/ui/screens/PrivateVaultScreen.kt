@@ -63,10 +63,12 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.example.R
+import com.example.data.local.vault.PinVerificationResult
 import com.example.domain.model.MediaItemModel
 import com.example.domain.model.PrivacyConfig
 import com.example.ui.components.FormatUtils
 import kotlinx.coroutines.launch
+import javax.crypto.Cipher
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -77,9 +79,10 @@ fun PrivateVaultScreen(
     allLibraryItems: List<MediaItemModel>,
     onBack: () -> Unit,
     onSetupPin: (String, String?) -> Unit,
-    onVerifyPin: suspend (String) -> Boolean,
+    onVerifyPin: suspend (String) -> PinVerificationResult,
     onResetPinWithRecovery: suspend (String, String) -> Boolean,
-    onBiometricSuccess: () -> Unit,
+    onPrepareBiometricCipher: () -> Cipher?,
+    onBiometricCryptoSuccess: (Cipher?) -> Boolean,
     onLockVault: () -> Unit,
     onPlayPrivateItem: (MediaItemModel) -> Unit,
     onMoveIntoVault: (MediaItemModel) -> Unit,
@@ -87,32 +90,41 @@ fun PrivateVaultScreen(
     onDeletePrivateItem: (Long) -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var showImportPicker by remember { mutableStateOf(false) }
+    var biometricNotice by remember { mutableStateOf<String?>(null) }
 
     val biometricAvailable = remember(context) {
         val bm = BiometricManager.from(context)
-        bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) == BiometricManager.BIOMETRIC_SUCCESS
+        bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
     }
 
     fun launchBiometricPrompt() {
         val activity = context as? FragmentActivity ?: return
+        val cipher = onPrepareBiometricCipher()
+        if (cipher == null) {
+            biometricNotice = "Hardware biometric key was reset or unavailable. Please unlock with your PIN."
+            return
+        }
         val executor = ContextCompat.getMainExecutor(context)
         val prompt = BiometricPrompt(
             activity,
             executor,
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    onBiometricSuccess()
+                    val unlocked = onBiometricCryptoSuccess(result.cryptoObject?.cipher)
+                    if (!unlocked) {
+                        biometricNotice = "Biometrics changed on this device. Unlock using your PIN."
+                    }
                 }
             }
         )
         val info = BiometricPrompt.PromptInfo.Builder()
             .setTitle("Unlock PD Private Vault")
-            .setSubtitle("Authenticate to access AES-encrypted private media")
+            .setSubtitle("Hardware-verified biometrics required to access AES-256 encrypted media")
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .setNegativeButtonText("Use PIN")
             .build()
-        prompt.authenticate(info)
+        prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
     }
 
     Column(modifier = Modifier.fillMaxSize().testTag("private_vault_screen")) {
@@ -140,6 +152,7 @@ fun PrivateVaultScreen(
         } else if (!isVaultUnlocked) {
             VaultLockedPinView(
                 biometricAvailable = biometricAvailable && privacyConfig.biometricEnabled,
+                biometricNotice = biometricNotice,
                 onVerifyPin = onVerifyPin,
                 onResetPinWithRecovery = onResetPinWithRecovery,
                 onLaunchBiometric = ::launchBiometricPrompt
@@ -318,9 +331,10 @@ private fun VaultSetupPinView(onSetupPin: (String, String?) -> Unit) {
 @Composable
 fun VaultLockedPinView(
     biometricAvailable: Boolean,
-    onVerifyPin: suspend (String) -> Boolean,
+    onVerifyPin: suspend (String) -> PinVerificationResult,
     onResetPinWithRecovery: suspend (String, String) -> Boolean,
     onLaunchBiometric: () -> Unit,
+    biometricNotice: String? = null,
     title: String = "Private Vault Locked"
 ) {
     val scope = rememberCoroutineScope()
@@ -349,6 +363,10 @@ fun VaultLockedPinView(
         Spacer(Modifier.height(16.dp))
         Text(title, style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(12.dp))
+        biometricNotice?.let { notice ->
+            Text(notice, color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(8.dp))
+        }
         OutlinedTextField(
             value = pin,
             onValueChange = { pin = it; error = null },
@@ -365,8 +383,17 @@ fun VaultLockedPinView(
         Button(
             onClick = {
                 scope.launch {
-                    val ok = onVerifyPin(pin)
-                    if (!ok) error = "Invalid PIN"
+                    when (val res = onVerifyPin(pin)) {
+                        is PinVerificationResult.Success -> error = null
+                        is PinVerificationResult.Invalid -> {
+                            val left = (5 - res.failedAttempts).coerceAtLeast(0)
+                            error = if (left > 0) "Invalid PIN ($left attempts before temporary lockout)"
+                            else "Invalid PIN"
+                        }
+                        is PinVerificationResult.LockedOut -> {
+                            error = "Too many attempts. Try again in ${res.remainingSeconds}s."
+                        }
+                    }
                 }
             },
             enabled = pin.isNotBlank(),

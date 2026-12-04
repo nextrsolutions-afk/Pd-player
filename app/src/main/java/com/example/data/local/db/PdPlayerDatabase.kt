@@ -20,7 +20,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CustomEqProfileEntity::class,
         NetworkStreamHistoryEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class PdPlayerDatabase : RoomDatabase() {
@@ -45,6 +45,20 @@ abstract class PdPlayerDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE private_media ADD COLUMN fileUuid TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE private_media ADD COLUMN wrappedKeyHex TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE private_media ADD COLUMN wrapIvHex TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: PdPlayerDatabase? = null
 
@@ -55,7 +69,7 @@ abstract class PdPlayerDatabase : RoomDatabase() {
                     PdPlayerDatabase::class.java,
                     "pd_player_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

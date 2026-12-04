@@ -132,6 +132,9 @@ interface PrivateMediaDao {
     @Query("SELECT * FROM private_media WHERE encryptionScheme = 'AES_CTR_V1'")
     suspend fun getLegacyCtrMedia(): List<PrivateMediaEntity>
 
+    @Query("SELECT * FROM private_media WHERE encryptionScheme != 'AES_GCM_DEK_V3'")
+    suspend fun getLegacyNonV3Media(): List<PrivateMediaEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPrivateMedia(item: PrivateMediaEntity): Long
 

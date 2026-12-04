@@ -79,8 +79,11 @@ data class PrivateMediaEntity(
     val height: Int,
     val addedAt: Long,
     val ivHex: String,
-    val encryptionScheme: String = "AES_GCM_CHUNKED_V2",
-    val chunkSizeBytes: Int = 262_144
+    val encryptionScheme: String = "AES_GCM_DEK_V3",
+    val chunkSizeBytes: Int = 262_144,
+    val fileUuid: String = "",
+    val wrappedKeyHex: String = "",
+    val wrapIvHex: String = ""
 )
 
 @Entity(tableName = "recently_deleted")

@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class PlaybackUiState(
     val currentItem: MediaItemModel? = null,
@@ -266,55 +267,68 @@ class PlaybackController(
         audioOnly: Boolean = item.mediaType == MediaType.AUDIO
     ) {
         scope.launch {
-            val prefs = container.preferencesRepository.preferencesFlow.first()
-            val savedSettings = container.mediaRepository.getVideoSettings(item.uri.toString())
-            val resumeMs = if (prefs.resumePlayback) {
-                container.mediaRepository.getSavedPositionMs(item.uri.toString())
-            } else 0L
+            val prepared = withContext(Dispatchers.IO) {
+                val prefs = container.preferencesRepository.preferencesFlow.first()
+                val savedSettings = container.mediaRepository.getVideoSettings(item.uri.toString())
+                val resumeMs = if (prefs.resumePlayback) {
+                    container.mediaRepository.getSavedPositionMs(item.uri.toString())
+                } else 0L
 
-            val startPos = if (item.durationMs > 0 && resumeMs >= item.durationMs - 4000L) 0L else resumeMs
-            val effectiveSpeed = savedSettings?.playbackSpeed ?: prefs.defaultPlaybackSpeed
-            val effectiveAspect = savedSettings?.let {
-                runCatching { AspectRatioMode.valueOf(it.aspectRatio) }.getOrNull()
-            } ?: prefs.defaultAspectRatio
-            val effectiveDecoder = savedSettings?.let {
-                runCatching { DecoderMode.valueOf(it.decoderMode) }.getOrNull()
-            } ?: prefs.decoderMode
-            val effectiveDelay = savedSettings?.subtitleDelayMs ?: prefs.subtitles.defaultDelayMs
-            val effectiveRotation = savedSettings?.rotationDegrees ?: 0
+                val startPos = if (item.durationMs > 0 && resumeMs >= item.durationMs - 4000L) 0L else resumeMs
+                val effectiveSpeed = savedSettings?.playbackSpeed ?: prefs.defaultPlaybackSpeed
+                val effectiveAspect = savedSettings?.let {
+                    runCatching { AspectRatioMode.valueOf(it.aspectRatio) }.getOrNull()
+                } ?: prefs.defaultAspectRatio
+                val effectiveDecoder = savedSettings?.let {
+                    runCatching { DecoderMode.valueOf(it.decoderMode) }.getOrNull()
+                } ?: prefs.decoderMode
+                val effectiveDelay = savedSettings?.subtitleDelayMs ?: prefs.subtitles.defaultDelayMs
+                val effectiveRotation = savedSettings?.rotationDegrees ?: 0
 
-            container.activeDecoderMode = effectiveDecoder
+                container.activeDecoderMode = effectiveDecoder
 
-            var extSubUri: Uri? = savedSettings?.externalSubtitleUri?.let { Uri.parse(it) }
-            if (extSubUri == null && !audioOnly && prefs.subtitles.autoDetectExternalSubtitles) {
-                extSubUri = container.subtitleEngine.findMatchingExternalSubtitle(item)
-            }
+                var extSubUri: Uri? = savedSettings?.externalSubtitleUri?.let { Uri.parse(it) }
+                if (extSubUri == null && !audioOnly && prefs.subtitles.autoDetectExternalSubtitles) {
+                    extSubUri = container.subtitleEngine.findMatchingExternalSubtitle(item)
+                }
 
-            val startIdx = queue.indexOfFirst { it.uri == item.uri }.coerceAtLeast(0)
-            val mediaItems = queue.mapIndexed { idx, qItem ->
-                val subConfig = if (idx == startIdx && extSubUri != null) {
-                    container.subtitleEngine.prepareExternalSubtitle(
-                        extSubUri,
-                        prefs.subtitles.encodingCharset,
-                        effectiveDelay
-                    ).getOrNull()?.config
-                } else null
-                buildMedia3Item(qItem, subConfig)
+                val startIdx = queue.indexOfFirst { it.uri == item.uri }.coerceAtLeast(0)
+                val mediaItems = queue.mapIndexed { idx, qItem ->
+                    val subConfig = if (idx == startIdx && extSubUri != null) {
+                        container.subtitleEngine.prepareExternalSubtitle(
+                            extSubUri,
+                            prefs.subtitles.encodingCharset,
+                            effectiveDelay
+                        ).getOrNull()?.config
+                    } else null
+                    buildMedia3Item(qItem, subConfig)
+                }
+                PreparedPlayback(
+                    startPos = startPos,
+                    startIdx = startIdx,
+                    effectiveSpeed = effectiveSpeed,
+                    effectiveAspect = effectiveAspect,
+                    effectiveDecoder = effectiveDecoder,
+                    effectiveDelay = effectiveDelay,
+                    effectiveRotation = effectiveRotation,
+                    extSubUri = extSubUri,
+                    mediaItems = mediaItems
+                )
             }
 
             _uiState.update {
                 it.copy(
                     currentItem = item,
                     queue = queue,
-                    currentIndex = startIdx,
+                    currentIndex = prepared.startIdx,
                     audioOnlyMode = audioOnly,
-                    playbackSpeed = effectiveSpeed,
-                    aspectRatioMode = effectiveAspect,
-                    decoderMode = effectiveDecoder,
-                    subtitleDelayMs = effectiveDelay,
-                    externalSubtitleUri = extSubUri,
-                    externalSubtitleLabel = extSubUri?.lastPathSegment,
-                    rotationDegrees = effectiveRotation,
+                    playbackSpeed = prepared.effectiveSpeed,
+                    aspectRatioMode = prepared.effectiveAspect,
+                    decoderMode = prepared.effectiveDecoder,
+                    subtitleDelayMs = prepared.effectiveDelay,
+                    externalSubtitleUri = prepared.extSubUri,
+                    externalSubtitleLabel = prepared.extSubUri?.lastPathSegment,
+                    rotationDegrees = prepared.effectiveRotation,
                     abRepeatStartMs = null,
                     abRepeatEndMs = null,
                     errorMessage = null
@@ -322,13 +336,25 @@ class PlaybackController(
             }
 
             withController { player ->
-                player.setMediaItems(mediaItems, startIdx, startPos)
-                player.playbackParameters = PlaybackParameters(effectiveSpeed)
+                player.setMediaItems(prepared.mediaItems, prepared.startIdx, prepared.startPos)
+                player.playbackParameters = PlaybackParameters(prepared.effectiveSpeed)
                 player.prepare()
                 player.play()
             }
         }
     }
+
+    private data class PreparedPlayback(
+        val startPos: Long,
+        val startIdx: Int,
+        val effectiveSpeed: Float,
+        val effectiveAspect: AspectRatioMode,
+        val effectiveDecoder: DecoderMode,
+        val effectiveDelay: Long,
+        val effectiveRotation: Int,
+        val extSubUri: Uri?,
+        val mediaItems: List<MediaItem>
+    )
 
     private fun buildMedia3Item(
         item: MediaItemModel,
@@ -524,13 +550,24 @@ class PlaybackController(
         _uiState.update { it.copy(activeSubtitleCues = emptyList()) }
     }
 
-    fun attachExternalSubtitle(uri: Uri, encodingOverride: String? = null): Result<String> {
-        val item = _uiState.value.currentItem ?: return Result.failure(IllegalStateException("No active media"))
-        val prefs = kotlinx.coroutines.runBlocking { container.preferencesRepository.preferencesFlow.first() }
-        val encoding = encodingOverride ?: prefs.subtitles.encodingCharset
-        val delayMs = _uiState.value.subtitleDelayMs
+    fun launchAttachExternalSubtitle(
+        uri: Uri,
+        encodingOverride: String? = null,
+        onComplete: (Result<String>) -> Unit = {}
+    ) {
+        scope.launch {
+            val result = attachExternalSubtitle(uri, encodingOverride)
+            onComplete(result)
+        }
+    }
 
-        val prep = container.subtitleEngine.prepareExternalSubtitle(uri, encoding, delayMs)
+    suspend fun attachExternalSubtitle(uri: Uri, encodingOverride: String? = null): Result<String> {
+        val item = _uiState.value.currentItem ?: return Result.failure(IllegalStateException("No active media"))
+        val delayMs = _uiState.value.subtitleDelayMs
+        val prep = withContext(Dispatchers.IO) {
+            val encoding = encodingOverride ?: container.preferencesRepository.preferencesFlow.first().subtitles.encodingCharset
+            container.subtitleEngine.prepareExternalSubtitle(uri, encoding, delayMs)
+        }
         prep.onSuccess { result ->
             _uiState.update {
                 it.copy(
@@ -561,7 +598,7 @@ class PlaybackController(
         persistCurrentVideoSettings()
         val extUri = _uiState.value.externalSubtitleUri
         if (extUri != null) {
-            attachExternalSubtitle(extUri)
+            launchAttachExternalSubtitle(extUri)
         }
     }
 

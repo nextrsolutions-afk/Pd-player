@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import com.example.data.local.db.PrivateMediaDao
 import com.example.data.local.db.PrivateMediaEntity
 import com.example.data.local.preferences.PreferencesRepository
@@ -24,7 +25,16 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
+import javax.crypto.Cipher
 import javax.crypto.CipherInputStream
+import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
+
+sealed class PinVerificationResult {
+    data object Success : PinVerificationResult()
+    data class Invalid(val failedAttempts: Int) : PinVerificationResult()
+    data class LockedOut(val remainingSeconds: Long, val failedAttempts: Int) : PinVerificationResult()
+}
 
 class PrivacyVaultManager(
     private val context: Context,
@@ -87,14 +97,51 @@ class PrivacyVaultManager(
         _isAppUnlocked.value = true
     }
 
-    suspend fun verifyPin(candidatePin: String): Boolean = withContext(Dispatchers.IO) {
-        val creds = preferencesRepository.getPinCredentials() ?: return@withContext false
+    suspend fun verifyPin(candidatePin: String): Boolean =
+        verifyPinDetailed(candidatePin) is PinVerificationResult.Success
+
+    suspend fun verifyPinDetailed(candidatePin: String): PinVerificationResult = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val (attempts, lockoutUntilMs) = preferencesRepository.getPinLockoutState()
+        if (lockoutUntilMs > now) {
+            val remSec = ((lockoutUntilMs - now + 999L) / 1000L).coerceAtLeast(1L)
+            return@withContext PinVerificationResult.LockedOut(remSec, attempts)
+        }
+
+        val creds = preferencesRepository.getPinCredentials()
+            ?: return@withContext PinVerificationResult.Invalid(attempts)
         val ok = VaultCrypto.verifySecret(candidatePin, creds.first, creds.second)
         if (ok) {
+            // Upgrade legacy plain-hex PBKDF2 hashes cleanly on successful unlock
+            if (VaultCrypto.isLegacyPinHashFormat(creds.first)) {
+                val upgradedSalt = VaultCrypto.generateSaltHex()
+                val upgradedHash = VaultCrypto.hashSecret(candidatePin, upgradedSalt)
+                preferencesRepository.savePinCredentials(upgradedHash, upgradedSalt, null, null)
+            } else {
+                preferencesRepository.updatePinLockoutState(0, 0L)
+            }
             _isVaultUnlocked.value = true
             _isAppUnlocked.value = true
+            PinVerificationResult.Success
+        } else {
+            val nextAttempts = attempts + 1
+            val backoffSec = computeBackoffSeconds(nextAttempts)
+            val nextLockoutUntil = if (backoffSec > 0L) now + (backoffSec * 1000L) else 0L
+            preferencesRepository.updatePinLockoutState(nextAttempts, nextLockoutUntil)
+            if (backoffSec > 0L) {
+                PinVerificationResult.LockedOut(backoffSec, nextAttempts)
+            } else {
+                PinVerificationResult.Invalid(nextAttempts)
+            }
         }
-        ok
+    }
+
+    private fun computeBackoffSeconds(failedAttempts: Int): Long = when {
+        failedAttempts < 5 -> 0L
+        failedAttempts == 5 -> 30L
+        failedAttempts == 6 -> 60L
+        failedAttempts == 7 -> 120L
+        else -> 300L
     }
 
     suspend fun resetPinWithRecoveryPhrase(recoveryPhrase: String, newPin: String): Boolean =
@@ -112,6 +159,28 @@ class PrivacyVaultManager(
             _isAppUnlocked.value = false
             true
         }
+
+    fun prepareBiometricAuthCipher(): Cipher? = keyProvider.createBiometricAuthCipher()
+
+    /**
+     * Unlocks only after exercising the AndroidKeyStore biometric-bound Cipher returned by
+     * [BiometricPrompt.AuthenticationResult.getCryptoObject], proving hardware authentication.
+     */
+    fun verifyBiometricCryptoAndUnlock(cipher: Cipher?): Boolean {
+        if (cipher == null) return false
+        return try {
+            val out = cipher.doFinal(byteArrayOf(0x50, 0x44))
+            VaultCrypto.zeroize(out)
+            _isVaultUnlocked.value = true
+            _isAppUnlocked.value = true
+            true
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            keyProvider.resetBiometricAuthKey()
+            false
+        } catch (_: Throwable) {
+            false
+        }
+    }
 
     fun markBiometricSuccess() {
         _isVaultUnlocked.value = true
@@ -157,28 +226,58 @@ class PrivacyVaultManager(
         }
     }
 
+    fun cleanupOrphanedTempFiles(): Int {
+        var deleted = 0
+        vaultDir.listFiles()?.forEach { file ->
+            if (file.isFile && file.name.endsWith(".tmp")) {
+                if (file.delete()) deleted++
+            }
+        }
+        return deleted
+    }
+
     /**
      * Encrypts [item] into app-private storage (`filesDir/private_vault/`) using
-     * authenticated chunked AndroidKeyStore AES-256-GCM (256 KiB chunks with 128-bit tags).
+     * a unique cryptographically random 256-bit per-file DEK wrapped by the
+     * AndroidKeyStore AES-256-GCM master wrapping key (with randomized Keystore IVs).
+     * Stages to `.enc.tmp`, verifies integrity, and atomically renames before DB commit.
      */
     suspend fun moveToVault(item: MediaItemModel): Result<Long> = withContext(Dispatchers.IO) {
         runCatching {
+            val fileUuid = UUID.randomUUID().toString()
             val noncePrefix = VaultCrypto.generateGcmNoncePrefix()
-            val key = keyProvider.getOrCreateGcmMasterKey()
             val chunkSize = VaultCrypto.DEFAULT_GCM_CHUNK_SIZE
-            val vaultFileName = "pv_${UUID.randomUUID()}.enc"
+            val vaultFileName = "pv_$fileUuid.enc"
+            val tmpFile = File(vaultDir, "$vaultFileName.tmp")
             val destFile = File(vaultDir, vaultFileName)
+
+            val dekBytes = VaultCrypto.generatePerFileDekBytes()
+            val fileDek = SecretKeySpec(dekBytes, "AES")
+            val masterWrapKey = keyProvider.getOrCreateVaultMasterWrapKey()
+            val wrappedDek = try {
+                VaultCrypto.wrapFileDek(masterWrapKey, dekBytes, fileUuid)
+            } finally {
+                VaultCrypto.zeroize(dekBytes)
+            }
 
             val input = context.contentResolver.openInputStream(item.uri)
                 ?: throw IllegalStateException("Unable to read source media")
 
             val totalBytes = try {
-                FileOutputStream(destFile).use { out ->
-                    input.use { src ->
-                        encryptStreamChunkedGcm(src, out, key, noncePrefix, chunkSize)
+                val count = FileOutputStream(tmpFile).use { out ->
+                    val written = input.use { src ->
+                        encryptStreamChunkedGcmV3(src, out, fileDek, fileUuid, noncePrefix, chunkSize)
                     }
+                    runCatching { out.fd.sync() }
+                    written
                 }
+                verifyV3EncryptedFileIntegrity(tmpFile, fileDek, fileUuid, noncePrefix, chunkSize, count)
+                if (!tmpFile.renameTo(destFile)) {
+                    throw IllegalStateException("Atomic rename of encrypted vault file failed")
+                }
+                count
             } catch (t: Throwable) {
+                tmpFile.delete()
                 destFile.delete()
                 throw t
             }
@@ -196,24 +295,35 @@ class PrivacyVaultManager(
                 height = item.height,
                 addedAt = System.currentTimeMillis(),
                 ivHex = noncePrefix.toHex(),
-                encryptionScheme = VaultCrypto.SCHEME_GCM_CHUNKED_V2,
-                chunkSizeBytes = chunkSize
+                encryptionScheme = VaultCrypto.SCHEME_GCM_DEK_V3,
+                chunkSizeBytes = chunkSize,
+                fileUuid = fileUuid,
+                wrappedKeyHex = wrappedDek.wrappedKeyBytes.toHex(),
+                wrapIvHex = wrappedDek.wrapIvBytes.toHex()
             )
-            privateMediaDao.insertPrivateMedia(entity)
+            try {
+                privateMediaDao.insertPrivateMedia(entity)
+            } catch (t: Throwable) {
+                destFile.delete()
+                throw t
+            }
         }
     }
 
     /**
-     * Transparently upgrades legacy unauthenticated V1 AES-CTR vault entries to chunked AES-256-GCM
-     * directly in RAM chunks (never creating plaintext temp files on disk).
+     * Crash-safe atomic upgrade for legacy V1 (AES-CTR) and V2 (shared-key AES-GCM) entries
+     * into V3 (per-file random DEK + randomized Keystore wrap + full AAD).
+     * Never writes plaintext temp files; cleans up orphaned `.tmp` files first.
      */
-    suspend fun migrateLegacyCtrFiles(): Int = withContext(Dispatchers.IO) {
+    suspend fun migrateLegacyCtrFiles(): Int = migrateLegacyVaultFiles()
+
+    suspend fun migrateLegacyVaultFiles(): Int = withContext(Dispatchers.IO) {
         if (!_isVaultUnlocked.value) return@withContext 0
-        val legacyItems = privateMediaDao.getLegacyCtrMedia()
+        cleanupOrphanedTempFiles()
+        val legacyItems = privateMediaDao.getLegacyNonV3Media()
         if (legacyItems.isEmpty()) return@withContext 0
 
-        val ctrKey = keyProvider.getOrCreateMasterKey()
-        val gcmKey = keyProvider.getOrCreateGcmMasterKey()
+        val masterWrapKey = keyProvider.getOrCreateVaultMasterWrapKey()
         val chunkSize = VaultCrypto.DEFAULT_GCM_CHUNK_SIZE
         var migrated = 0
 
@@ -221,33 +331,73 @@ class PrivacyVaultManager(
             val srcFile = File(vaultDir, entity.vaultFileName)
             if (!srcFile.exists()) continue
 
-            val newFileName = "pv_${UUID.randomUUID()}.enc"
+            val newUuid = UUID.randomUUID().toString()
+            val newFileName = "pv_$newUuid.enc"
+            val tmpFile = File(vaultDir, "$newFileName.tmp")
             val destFile = File(vaultDir, newFileName)
-            val noncePrefix = VaultCrypto.generateGcmNoncePrefix()
+            val newNoncePrefix = VaultCrypto.generateGcmNoncePrefix()
+            val dekBytes = VaultCrypto.generatePerFileDekBytes()
+            val fileDek = SecretKeySpec(dekBytes, "AES")
+
+            val wrappedResult = runCatching {
+                try {
+                    VaultCrypto.wrapFileDek(masterWrapKey, dekBytes, newUuid)
+                } finally {
+                    VaultCrypto.zeroize(dekBytes)
+                }
+            }
+            val wrappedDek = wrappedResult.getOrNull() ?: continue
 
             val migratedResult = runCatching {
-                val ctrIv = VaultCrypto.hexToBytes(entity.ivHex)
-                val (ctrCipher, _) = VaultCrypto.createSeekingDecryptCipher(ctrKey, ctrIv, 0L)
-                val totalBytes = FileInputStream(srcFile).use { fis ->
-                    CipherInputStream(fis, ctrCipher).use { decryptedStream ->
-                        FileOutputStream(destFile).use { out ->
-                            encryptStreamChunkedGcm(decryptedStream, out, gcmKey, noncePrefix, chunkSize)
+                val totalBytes = FileOutputStream(tmpFile).use { out ->
+                    val written = when (entity.encryptionScheme) {
+                        VaultCrypto.SCHEME_GCM_CHUNKED_V2 -> {
+                            reencryptV2StreamToV3(entity, srcFile, out, fileDek, newUuid, newNoncePrefix, chunkSize)
+                        }
+                        else -> {
+                            val ctrKey = keyProvider.getOrCreateMasterKey()
+                            val ctrIv = VaultCrypto.hexToBytes(entity.ivHex)
+                            val (ctrCipher, _) = VaultCrypto.createSeekingDecryptCipher(ctrKey, ctrIv, 0L)
+                            FileInputStream(srcFile).use { fis ->
+                                CipherInputStream(fis, ctrCipher).use { decryptedStream ->
+                                    encryptStreamChunkedGcmV3(
+                                        decryptedStream,
+                                        out,
+                                        fileDek,
+                                        newUuid,
+                                        newNoncePrefix,
+                                        chunkSize
+                                    )
+                                }
+                            }
                         }
                     }
+                    runCatching { out.fd.sync() }
+                    written
                 }
+
+                verifyV3EncryptedFileIntegrity(tmpFile, fileDek, newUuid, newNoncePrefix, chunkSize, totalBytes)
+                if (!tmpFile.renameTo(destFile)) {
+                    throw IllegalStateException("Atomic rename during vault migration failed")
+                }
+
                 privateMediaDao.updatePrivateMedia(
                     entity.copy(
                         vaultFileName = newFileName,
                         sizeBytes = totalBytes,
-                        ivHex = noncePrefix.toHex(),
-                        encryptionScheme = VaultCrypto.SCHEME_GCM_CHUNKED_V2,
-                        chunkSizeBytes = chunkSize
+                        ivHex = newNoncePrefix.toHex(),
+                        encryptionScheme = VaultCrypto.SCHEME_GCM_DEK_V3,
+                        chunkSizeBytes = chunkSize,
+                        fileUuid = newUuid,
+                        wrappedKeyHex = wrappedDek.wrappedKeyBytes.toHex(),
+                        wrapIvHex = wrappedDek.wrapIvBytes.toHex()
                     )
                 )
                 srcFile.delete()
                 migrated++
             }
             if (migratedResult.isFailure) {
+                tmpFile.delete()
                 destFile.delete()
             }
         }
@@ -290,10 +440,10 @@ class PrivacyVaultManager(
 
             try {
                 context.contentResolver.openOutputStream(outUri)?.use { out ->
-                    if (entity.encryptionScheme == VaultCrypto.SCHEME_GCM_CHUNKED_V2) {
-                        decryptGcmFileToStream(entity, srcFile, out)
-                    } else {
-                        decryptCtrFileToStream(entity, srcFile, out)
+                    when (entity.encryptionScheme) {
+                        VaultCrypto.SCHEME_GCM_DEK_V3 -> decryptV3FileToStream(entity, srcFile, out)
+                        VaultCrypto.SCHEME_GCM_CHUNKED_V2 -> decryptV2FileToStream(entity, srcFile, out)
+                        else -> decryptCtrFileToStream(entity, srcFile, out)
                     }
                 } ?: throw IllegalStateException("Failed to open output stream for export")
 
@@ -314,47 +464,267 @@ class PrivacyVaultManager(
     suspend fun deleteVaultItemPermanently(vaultEntityId: Long) = withContext(Dispatchers.IO) {
         val entity = privateMediaDao.getPrivateMediaById(vaultEntityId) ?: return@withContext
         File(vaultDir, entity.vaultFileName).delete()
+        File(vaultDir, "${entity.vaultFileName}.tmp").delete()
         privateMediaDao.deletePrivateMedia(vaultEntityId)
     }
 
-    private fun encryptStreamChunkedGcm(
+    private fun encryptStreamChunkedGcmV3(
         src: InputStream,
         out: OutputStream,
-        key: javax.crypto.SecretKey,
+        fileDek: SecretKey,
+        fileUuid: String,
         noncePrefix: ByteArray,
         chunkSize: Int
     ): Long {
         var currentBuf = ByteArray(chunkSize)
         var nextBuf = ByteArray(chunkSize)
-        var currentLen = readFullChunk(src, currentBuf)
-        var chunkIndex = 0L
-        var totalPlaintextBytes = 0L
+        try {
+            var currentLen = readFullChunk(src, currentBuf)
+            var chunkIndex = 0L
+            var totalPlaintextBytes = 0L
 
-        while (currentLen > 0) {
-            val nextLen = readFullChunk(src, nextBuf)
-            val isFinalChunk = (nextLen == 0)
-            val encrypted = VaultCrypto.encryptGcmChunk(
-                key = key,
-                noncePrefix = noncePrefix,
-                chunkIndex = chunkIndex,
-                plaintext = currentBuf,
-                length = currentLen,
-                isFinalChunk = isFinalChunk
-            )
-            out.write(encrypted)
-            totalPlaintextBytes += currentLen
-            chunkIndex++
+            while (currentLen > 0) {
+                val nextLen = readFullChunk(src, nextBuf)
+                val isFinalChunk = (nextLen == 0)
+                val encrypted = VaultCrypto.encryptGcmChunkV3(
+                    fileDek = fileDek,
+                    fileUuid = fileUuid,
+                    noncePrefix = noncePrefix,
+                    chunkIndex = chunkIndex,
+                    plaintext = currentBuf,
+                    length = currentLen,
+                    isFinalChunk = isFinalChunk
+                )
+                out.write(encrypted)
+                totalPlaintextBytes += currentLen
+                chunkIndex++
 
-            val tmp = currentBuf
-            currentBuf = nextBuf
-            nextBuf = tmp
-            currentLen = nextLen
+                val tmp = currentBuf
+                currentBuf = nextBuf
+                nextBuf = tmp
+                currentLen = nextLen
+            }
+            out.flush()
+            return totalPlaintextBytes
+        } finally {
+            VaultCrypto.zeroize(currentBuf)
+            VaultCrypto.zeroize(nextBuf)
         }
-        out.flush()
-        return totalPlaintextBytes
     }
 
-    private fun decryptGcmFileToStream(entity: PrivateMediaEntity, srcFile: File, out: OutputStream) {
+    private fun verifyV3EncryptedFileIntegrity(
+        encFile: File,
+        fileDek: SecretKey,
+        fileUuid: String,
+        noncePrefix: ByteArray,
+        chunkSize: Int,
+        expectedPlaintextSize: Long
+    ) {
+        val encLen = encFile.length()
+        if (expectedPlaintextSize == 0L) {
+            check(encLen == 0L) { "Expected 0-byte ciphertext for empty payload" }
+            return
+        }
+        val encStride = chunkSize.toLong() + VaultCrypto.GCM_TAG_BYTES
+        val fullChunks = encLen / encStride
+        val remEnc = encLen % encStride
+        check(remEnc == 0L || remEnc > VaultCrypto.GCM_TAG_BYTES) {
+            "Corrupt staged encrypted file"
+        }
+        val totalChunks = if (remEnc == 0L) fullChunks else fullChunks + 1L
+        val buf = ByteArray(encStride.toInt())
+        var verifiedBytes = 0L
+        encFile.inputStream().use { input ->
+            for (idx in 0L until totalChunks) {
+                val isFinal = (idx == totalChunks - 1L)
+                val targetLen = if (isFinal && remEnc > 0L) remEnc.toInt() else encStride.toInt()
+                val n = readFullBytes(input, buf, targetLen)
+                check(n == targetLen) { "Unexpected EOF verifying staged chunk $idx" }
+                val plain = VaultCrypto.decryptGcmChunkV3(
+                    fileDek = fileDek,
+                    fileUuid = fileUuid,
+                    noncePrefix = noncePrefix,
+                    chunkIndex = idx,
+                    ciphertextWithTag = buf,
+                    length = n,
+                    isFinalChunk = isFinal
+                )
+                verifiedBytes += plain.size
+                VaultCrypto.zeroize(plain)
+            }
+        }
+        check(verifiedBytes == expectedPlaintextSize) {
+            "Staged plaintext verification size mismatch ($verifiedBytes != $expectedPlaintextSize)"
+        }
+    }
+
+    private fun reencryptV2StreamToV3(
+        entity: PrivateMediaEntity,
+        srcFile: File,
+        out: OutputStream,
+        newDek: SecretKey,
+        newUuid: String,
+        newNoncePrefix: ByteArray,
+        newChunkSize: Int
+    ): Long {
+        // Decrypt V2 chunks in RAM and immediately stream into V3 encryptor via Piped/chunk feed
+        val oldChunkSize = entity.chunkSizeBytes.takeIf { it > 0 } ?: VaultCrypto.DEFAULT_GCM_CHUNK_SIZE
+        val encFileLength = srcFile.length()
+        if (encFileLength == 0L) return 0L
+
+        val encStride = oldChunkSize.toLong() + VaultCrypto.GCM_TAG_BYTES
+        val fullChunks = encFileLength / encStride
+        val remEnc = encFileLength % encStride
+        check(remEnc == 0L || remEnc > VaultCrypto.GCM_TAG_BYTES) {
+            "Corrupt V2 encrypted file"
+        }
+        val totalChunks = if (remEnc == 0L) fullChunks else fullChunks + 1L
+        val oldKey = keyProvider.getOrCreateGcmMasterKey()
+        val oldNoncePrefix = VaultCrypto.hexToBytes(entity.ivHex)
+
+        // When chunkSize matches (default 256 KiB), 1:1 chunk re-encryption avoids extra buffering
+        if (oldChunkSize == newChunkSize) {
+            val encBuf = ByteArray(encStride.toInt())
+            var totalPlaintext = 0L
+            srcFile.inputStream().use { input ->
+                for (chunkIdx in 0L until totalChunks) {
+                    val isFinal = (chunkIdx == totalChunks - 1L)
+                    val targetLen = if (isFinal && remEnc > 0L) remEnc.toInt() else encStride.toInt()
+                    val read = readFullBytes(input, encBuf, targetLen)
+                    check(read == targetLen) { "Unexpected EOF in V2 chunk $chunkIdx" }
+                    val pt = VaultCrypto.decryptGcmChunk(
+                        key = oldKey,
+                        noncePrefix = oldNoncePrefix,
+                        chunkIndex = chunkIdx,
+                        ciphertextWithTag = encBuf,
+                        length = read,
+                        isFinalChunk = isFinal
+                    )
+                    try {
+                        val encV3 = VaultCrypto.encryptGcmChunkV3(
+                            fileDek = newDek,
+                            fileUuid = newUuid,
+                            noncePrefix = newNoncePrefix,
+                            chunkIndex = chunkIdx,
+                            plaintext = pt,
+                            length = pt.size,
+                            isFinalChunk = isFinal
+                        )
+                        out.write(encV3)
+                        totalPlaintext += pt.size
+                    } finally {
+                        VaultCrypto.zeroize(pt)
+                    }
+                }
+            }
+            out.flush()
+            return totalPlaintext
+        } else {
+            val v2PlainStream = object : InputStream() {
+                private val fis = srcFile.inputStream()
+                private val encBuf = ByteArray(encStride.toInt())
+                private var chunkIdx = 0L
+                private var currentPlain: ByteArray = ByteArray(0)
+                private var pos = 0
+
+                override fun read(): Int {
+                    val single = ByteArray(1)
+                    val n = read(single, 0, 1)
+                    return if (n <= 0) -1 else (single[0].toInt() and 0xFF)
+                }
+
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    if (len == 0) return 0
+                    if (pos >= currentPlain.size) {
+                        VaultCrypto.zeroize(currentPlain)
+                        if (chunkIdx >= totalChunks) return -1
+                        val isFinal = (chunkIdx == totalChunks - 1L)
+                        val targetLen = if (isFinal && remEnc > 0L) remEnc.toInt() else encStride.toInt()
+                        val read = readFullBytes(fis, encBuf, targetLen)
+                        if (read != targetLen) throw IllegalStateException("Unexpected EOF in V2 chunk $chunkIdx")
+                        currentPlain = VaultCrypto.decryptGcmChunk(
+                            key = oldKey,
+                            noncePrefix = oldNoncePrefix,
+                            chunkIndex = chunkIdx,
+                            ciphertextWithTag = encBuf,
+                            length = read,
+                            isFinalChunk = isFinal
+                        )
+                        chunkIdx++
+                        pos = 0
+                    }
+                    val avail = currentPlain.size - pos
+                    val copyLen = minOf(len, avail)
+                    System.arraycopy(currentPlain, pos, b, off, copyLen)
+                    pos += copyLen
+                    return copyLen
+                }
+
+                override fun close() {
+                    VaultCrypto.zeroize(currentPlain)
+                    fis.close()
+                }
+            }
+            return v2PlainStream.use { src ->
+                encryptStreamChunkedGcmV3(src, out, newDek, newUuid, newNoncePrefix, newChunkSize)
+            }
+        }
+    }
+
+    private fun decryptV3FileToStream(entity: PrivateMediaEntity, srcFile: File, out: OutputStream) {
+        val chunkSize = entity.chunkSizeBytes.takeIf { it > 0 } ?: VaultCrypto.DEFAULT_GCM_CHUNK_SIZE
+        val encFileLength = srcFile.length()
+        if (encFileLength == 0L) return
+
+        val encStride = chunkSize.toLong() + VaultCrypto.GCM_TAG_BYTES
+        val fullChunks = encFileLength / encStride
+        val remEnc = encFileLength % encStride
+        check(remEnc == 0L || remEnc > VaultCrypto.GCM_TAG_BYTES) {
+            "Corrupt V3 encrypted vault file (truncated GCM tag)"
+        }
+        val totalChunks = if (remEnc == 0L) fullChunks else fullChunks + 1L
+
+        val masterWrapKey = keyProvider.getOrCreateVaultMasterWrapKey()
+        val fileDek = VaultCrypto.unwrapFileDek(
+            masterWrapKey = masterWrapKey,
+            wrappedKeyBytes = VaultCrypto.hexToBytes(entity.wrappedKeyHex),
+            wrapIvBytes = VaultCrypto.hexToBytes(entity.wrapIvHex),
+            fileUuid = entity.fileUuid
+        )
+        val noncePrefix = VaultCrypto.hexToBytes(entity.ivHex)
+
+        val encBuf = ByteArray(encStride.toInt())
+        var totalDecrypted = 0L
+        srcFile.inputStream().use { input ->
+            for (chunkIndex in 0L until totalChunks) {
+                val isFinalChunk = (chunkIndex == totalChunks - 1L)
+                val expectedEncLen = if (isFinalChunk && remEnc > 0L) remEnc.toInt() else encStride.toInt()
+                val read = readFullBytes(input, encBuf, expectedEncLen)
+                check(read == expectedEncLen) { "Unexpected EOF while reading encrypted vault chunk $chunkIndex" }
+                val decrypted = VaultCrypto.decryptGcmChunkV3(
+                    fileDek = fileDek,
+                    fileUuid = entity.fileUuid,
+                    noncePrefix = noncePrefix,
+                    chunkIndex = chunkIndex,
+                    ciphertextWithTag = encBuf,
+                    length = read,
+                    isFinalChunk = isFinalChunk
+                )
+                try {
+                    out.write(decrypted)
+                    totalDecrypted += decrypted.size
+                } finally {
+                    VaultCrypto.zeroize(decrypted)
+                }
+            }
+        }
+        check(entity.sizeBytes == 0L || totalDecrypted == entity.sizeBytes) {
+            "Vault export byte count mismatch"
+        }
+        out.flush()
+    }
+
+    private fun decryptV2FileToStream(entity: PrivateMediaEntity, srcFile: File, out: OutputStream) {
         val chunkSize = entity.chunkSizeBytes.takeIf { it > 0 } ?: VaultCrypto.DEFAULT_GCM_CHUNK_SIZE
         val encFileLength = srcFile.length()
         if (encFileLength == 0L) return
@@ -389,8 +759,12 @@ class PrivacyVaultManager(
                     length = read,
                     isFinalChunk = isFinalChunk
                 )
-                out.write(decrypted)
-                totalDecrypted += decrypted.size
+                try {
+                    out.write(decrypted)
+                    totalDecrypted += decrypted.size
+                } finally {
+                    VaultCrypto.zeroize(decrypted)
+                }
             }
         }
         check(entity.sizeBytes == 0L || totalDecrypted == entity.sizeBytes) {
