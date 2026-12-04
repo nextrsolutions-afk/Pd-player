@@ -25,6 +25,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
@@ -42,9 +44,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.VideoFile
-import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -417,7 +417,7 @@ fun SortAndViewBar(
                     onClick = { showSortMenu = true },
                     modifier = Modifier.testTag("sort_button")
                 ) {
-                    Icon(Icons.Default.Sort, contentDescription = "Sort", modifier = Modifier.size(18.dp))
+                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort", modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("${sortField.name.lowercase().replaceFirstChar { it.uppercase() }} (${if (sortOrder == SortOrder.ASC) "↑" else "↓"})")
                 }
@@ -441,7 +441,7 @@ fun SortAndViewBar(
                     .testTag("layout_toggle_button")
             ) {
                 Icon(
-                    imageVector = if (layoutMode == ViewLayoutMode.LIST) Icons.Default.GridView else Icons.Default.ViewList,
+                    imageVector = if (layoutMode == ViewLayoutMode.LIST) Icons.Default.GridView else Icons.AutoMirrored.Filled.ViewList,
                     contentDescription = "Toggle grid or list view"
                 )
             }

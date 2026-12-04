@@ -22,9 +22,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -215,7 +215,7 @@ fun PrivateVaultScreen(
                                     Icon(Icons.Default.PlayArrow, contentDescription = "Play encrypted media")
                                 }
                                 IconButton(onClick = { onExportFromVault(vId) }) {
-                                    Icon(Icons.Default.DriveFileMove, contentDescription = "Export back to library")
+                                    Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = "Export back to library")
                                 }
                                 IconButton(onClick = { onDeletePrivateItem(vId) }) {
                                     Icon(Icons.Default.DeleteOutline, contentDescription = "Delete permanently", tint = MaterialTheme.colorScheme.error)

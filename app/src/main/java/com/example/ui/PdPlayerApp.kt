@@ -774,7 +774,11 @@ fun PdPlayerApp(
                                 onOpenEqualizer = { navController.navigate(PdRoute.Equalizer) },
                                 onInspectVideo = viewModel::inspectItem,
                                 onSharePosition = { item, pos ->
-                                    context.startActivity(Intent.createChooser(viewModel.buildSharePositionIntent(item, pos), "Share Playback Position"))
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(viewModel.buildSharePositionIntent(item, pos), "Share Playback Position"))
+                                    }.onFailure { err ->
+                                        viewModel.showMessage(err.message ?: "Unable to share playback position")
+                                    }
                                 },
                                 onVerifyPin = viewModel::verifyVaultPinDetailed,
                                 onRetry = { viewModel.playbackController.retryCurrentMedia() }
@@ -886,7 +890,13 @@ fun PdPlayerApp(
                 onExtractAudio = { viewModel.extractAudioFromItem(item) },
                 onRename = { renameDialogItem = item },
                 onCopy = { viewModel.copyItem(item) },
-                onShare = { context.startActivity(Intent.createChooser(viewModel.buildShareIntent(item), "Share Media")) },
+                onShare = {
+                    runCatching {
+                        context.startActivity(Intent.createChooser(viewModel.buildShareIntent(item), "Share Media"))
+                    }.onFailure { err ->
+                        viewModel.showMessage(err.message ?: "Unable to share this item")
+                    }
+                },
                 onInspect = { viewModel.inspectItem(item) },
                 onDelete = { deleteConfirmItem = item }
             )

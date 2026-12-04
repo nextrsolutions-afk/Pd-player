@@ -45,6 +45,12 @@ jobs:
       - name: Run Android Lint across all modules
         run: ./gradlew :pdplayer-core:lintDebug :pdplayer-ui:lintDebug :pdplayer-sample:lintDebug :app:lintDebug --stacktrace
 
+      - name: Generate debug keystore if missing
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
       - name: Assemble debug APKs (:app and :pdplayer-sample)
         run: ./gradlew :app:assembleDebug :pdplayer-sample:assembleDebug --stacktrace
 
