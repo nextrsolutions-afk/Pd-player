@@ -93,18 +93,22 @@ class AppContainer(application: Application) {
     private val _decoderTelemetry = MutableStateFlow(DecoderTelemetry())
     val decoderTelemetry: StateFlow<DecoderTelemetry> = _decoderTelemetry.asStateFlow()
 
-    val playbackController by lazy {
+    private val playbackControllerDelegate = lazy {
         PlaybackController(
             context = application,
             container = this
         )
     }
+    val playbackController by playbackControllerDelegate
 
     fun updateVideoDecoderTelemetry(decoderName: String, isHardware: Boolean) {
         _decoderTelemetry.value = _decoderTelemetry.value.copy(
             videoDecoderName = decoderName,
             isHardwareVideoDecoder = isHardware
         )
+        if (playbackControllerDelegate.isInitialized()) {
+            playbackController.coreController.updateExternalVideoDecoderTelemetry(decoderName, isHardware)
+        }
     }
 
     fun resetVideoDecoderTelemetrySwitching() {
@@ -112,10 +116,16 @@ class AppContainer(application: Application) {
             videoDecoderName = "Switching...",
             isHardwareVideoDecoder = null
         )
+        if (playbackControllerDelegate.isInitialized()) {
+            playbackController.coreController.resetDecoderTelemetrySwitching()
+        }
     }
 
     fun updateAudioDecoderTelemetry(decoderName: String) {
         _decoderTelemetry.value = _decoderTelemetry.value.copy(audioDecoderName = decoderName)
+        if (playbackControllerDelegate.isInitialized()) {
+            playbackController.coreController.updateExternalAudioDecoderTelemetry(decoderName)
+        }
     }
 
     fun updateVideoFormatTelemetry(frameRate: Float, bitrate: Int) {
@@ -123,6 +133,9 @@ class AppContainer(application: Application) {
             frameRate = frameRate,
             videoBitrate = bitrate
         )
+        if (playbackControllerDelegate.isInitialized()) {
+            playbackController.coreController.updateExternalVideoFormatTelemetry(frameRate, bitrate)
+        }
     }
 }
 

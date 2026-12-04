@@ -13,42 +13,50 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
 
-      - name: Cache Gradle packages
+      - name: Cache Gradle & Maven artifacts
         uses: actions/cache@v4
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+            ~/.m2/repository
+          key: ${{ runner.os }}-gradle-jdk21-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml') }}
           restore-keys: |
-            ${{ runner.os }}-gradle-
+            ${{ runner.os }}-gradle-jdk21-
 
       - name: Grant execute permission for gradlew
         run: chmod +x ./gradlew
 
-      - name: Run unit & Robolectric tests across all modules
-        run: ./gradlew :pdplayer-core:testDebugUnitTest :pdplayer-ui:testDebugUnitTest :app:testDebugUnitTest --stacktrace
+      - name: Resolve dependencies across all modules
+        run: ./gradlew :pdplayer-core:dependencies :pdplayer-ui:dependencies :pdplayer-sample:dependencies :app:dependencies --configuration debugRuntimeClasspath --stacktrace
 
-      - name: Run Android Lint
-        run: ./gradlew :app:lintDebug :pdplayer-core:lintDebug :pdplayer-ui:lintDebug --stacktrace
+      - name: Compile modules and unit tests
+        run: ./gradlew :pdplayer-core:compileDebugUnitTestKotlin :pdplayer-ui:compileDebugUnitTestKotlin :pdplayer-sample:compileDebugKotlin :app:compileDebugUnitTestKotlin --stacktrace
+
+      - name: Run unit & Robolectric tests across all testable modules
+        run: ./gradlew :pdplayer-core:testDebugUnitTest :pdplayer-ui:testDebugUnitTest :app:testDebugUnitTest --continue --stacktrace
+
+      - name: Run Android Lint across all modules
+        run: ./gradlew :pdplayer-core:lintDebug :pdplayer-ui:lintDebug :pdplayer-sample:lintDebug :app:lintDebug --stacktrace
 
       - name: Assemble debug APKs (:app and :pdplayer-sample)
         run: ./gradlew :app:assembleDebug :pdplayer-sample:assembleDebug --stacktrace
 
-      - name: Upload test reports & lint results
+      - name: Upload test reports, lint reports, and debug APKs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: android-ci-reports
+          name: android-ci-reports-and-apks
           path: |
             app/build/reports/
             pdplayer-core/build/reports/
             pdplayer-ui/build/reports/
+            pdplayer-sample/build/reports/
             app/build/outputs/apk/debug/
             pdplayer-sample/build/outputs/apk/debug/

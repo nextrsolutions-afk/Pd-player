@@ -240,7 +240,8 @@ class WifiTransferServer(
     }
 
     private fun handleClient(socket: Socket) {
-        socket.use { client ->
+        try {
+            socket.use { client ->
             client.soTimeout = 15_000
             val remoteIp = client.inetAddress?.hostAddress ?: "unknown"
             val input = BufferedInputStream(client.getInputStream())
@@ -256,10 +257,15 @@ class WifiTransferServer(
                 return
             }
 
-            val requestLine = readLine(input, MAX_LINE_BYTES) ?: return
+            val requestLineResult = readLineChecked(input, MAX_LINE_BYTES)
+            if (requestLineResult is LineReadResult.TooLong) {
+                writeTextResponse(output, 414, "URI Too Long", "text/plain", "Request line exceeds limit")
+                return
+            }
+            val requestLine = (requestLineResult as? LineReadResult.Line)?.value ?: return
             val parts = requestLine.split(" ")
-            if (parts.size < 2) {
-                writeTextResponse(output, 400, "Bad Request", "text/plain", "Malformed request line")
+            if (parts.size != 3 || !parts[2].startsWith("HTTP/", ignoreCase = true)) {
+                writeTextResponse(output, 400, "Bad Request", "text/plain", "Malformed HTTP request line")
                 return
             }
             val method = parts[0].uppercase()
@@ -270,16 +276,25 @@ class WifiTransferServer(
             var authHeader: String? = null
             var headerCount = 0
             while (headerCount < MAX_HEADERS) {
-                val header = readLine(input, MAX_LINE_BYTES) ?: break
-                if (header.isEmpty()) break
-                headerCount++
-                val colon = header.indexOf(':')
-                if (colon > 0) {
-                    val name = header.substring(0, colon).trim()
-                    val value = header.substring(colon + 1).trim()
-                    when {
-                        name.equals("Range", ignoreCase = true) -> rangeHeader = value
-                        name.equals("Authorization", ignoreCase = true) -> authHeader = value
+                when (val headerRes = readLineChecked(input, MAX_LINE_BYTES)) {
+                    is LineReadResult.TooLong -> {
+                        writeTextResponse(output, 431, "Request Header Fields Too Large", "text/plain", "Header line exceeds limit")
+                        return
+                    }
+                    is LineReadResult.Eof -> break
+                    is LineReadResult.Line -> {
+                        val header = headerRes.value
+                        if (header.isEmpty()) break
+                        headerCount++
+                        val colon = header.indexOf(':')
+                        if (colon > 0) {
+                            val name = header.substring(0, colon).trim()
+                            val value = header.substring(colon + 1).trim()
+                            when {
+                                name.equals("Range", ignoreCase = true) -> rangeHeader = value
+                                name.equals("Authorization", ignoreCase = true) -> authHeader = value
+                            }
+                        }
                     }
                 }
             }
@@ -341,6 +356,9 @@ class WifiTransferServer(
                     writeTextResponse(output, 404, "Not Found", "text/plain", "Not Found")
                 }
             }
+            }
+        } catch (_: java.io.IOException) {
+            // Peer closed connection early
         }
     }
 
@@ -386,6 +404,22 @@ class WifiTransferServer(
 
     private fun allowRequestForIp(ip: String): Boolean {
         val now = System.currentTimeMillis()
+        if (ipRequestWindows.size >= MAX_TRACKED_IPS && !ipRequestWindows.containsKey(ip)) {
+            val iterator = ipRequestWindows.entries.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                val queue = entry.value
+                val isExpired = synchronized(queue) {
+                    queue.isEmpty() || (now - queue.last() > rateLimitWindowMs)
+                }
+                if (isExpired) {
+                    iterator.remove()
+                }
+            }
+            if (ipRequestWindows.size >= MAX_TRACKED_IPS) {
+                ipRequestWindows.clear()
+            }
+        }
         val queue = ipRequestWindows.computeIfAbsent(ip) { ArrayDeque() }
         synchronized(queue) {
             while (queue.isNotEmpty() && now - queue.first() > rateLimitWindowMs) {
@@ -456,6 +490,14 @@ class WifiTransferServer(
             }
         }
 
+        val openStream = if (sendBody) {
+            runCatching { context.contentResolver.openInputStream(item.uri) }.getOrNull()
+        } else null
+        if (sendBody && openStream == null) {
+            writeTextResponse(output, 404, "Not Found", "text/plain", "Media stream could not be opened")
+            return
+        }
+
         val contentLength = if (end >= start && totalSize > 0) (end - start + 1) else -1L
         val statusLine = if (isPartial) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n"
 
@@ -473,12 +515,13 @@ class WifiTransferServer(
         }
         output.write(headers.toString().toByteArray(Charsets.UTF_8))
 
-        if (!sendBody) {
+        if (!sendBody || openStream == null) {
+            openStream?.close()
             output.flush()
             return
         }
 
-        context.contentResolver.openInputStream(item.uri)?.use { stream ->
+        openStream.use { stream ->
             if (start > 0) {
                 skipFully(stream, start)
             }
@@ -585,20 +628,29 @@ class WifiTransferServer(
         output.flush()
     }
 
-    private fun readLine(input: InputStream, maxBytes: Int = MAX_LINE_BYTES): String? {
+    private sealed interface LineReadResult {
+        data class Line(val value: String) : LineReadResult
+        data object TooLong : LineReadResult
+        data object Eof : LineReadResult
+    }
+
+    private fun readLineChecked(input: InputStream, maxBytes: Int = MAX_LINE_BYTES): LineReadResult {
         val out = ByteArrayOutputStream()
         var prev = -1
         while (out.size() < maxBytes) {
             val b = input.read()
-            if (b == -1) return if (out.size() == 0) null else out.toString("UTF-8")
+            if (b == -1) {
+                return if (out.size() == 0) LineReadResult.Eof else LineReadResult.Line(out.toString("UTF-8"))
+            }
             if (b == '\n'.code) {
                 val str = out.toString("UTF-8")
-                return if (prev == '\r'.code && str.isNotEmpty()) str.dropLast(1) else str
+                val cleaned = if (prev == '\r'.code && str.isNotEmpty()) str.dropLast(1) else str
+                return LineReadResult.Line(cleaned)
             }
             out.write(b)
             prev = b
         }
-        return out.toString("UTF-8")
+        return LineReadResult.TooLong
     }
 
     companion object {
@@ -609,23 +661,37 @@ class WifiTransferServer(
         const val MAX_SESSION_TTL_MS = 60 * 60 * 1000L
         private const val MAX_HEADERS = 64
         private const val MAX_LINE_BYTES = 8192
+        private const val MAX_TRACKED_IPS = 1024
 
         fun resolveLocalWifiIp(context: Context): String? {
+            var fallbackSiteLocal: String? = null
+            var fallbackAnyIpv4: String? = null
             runCatching {
                 val interfaces = NetworkInterface.getNetworkInterfaces()
                 while (interfaces.hasMoreElements()) {
                     val iface = interfaces.nextElement()
                     if (!iface.isUp || iface.isLoopback) continue
+                    val name = iface.name?.lowercase().orEmpty()
+                    val isWifiOrAp = name.startsWith("wlan") || name.startsWith("ap") ||
+                        name.startsWith("swlan") || name.startsWith("wifi")
                     val addrs = iface.inetAddresses
                     while (addrs.hasMoreElements()) {
                         val addr = addrs.nextElement()
                         if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                            return addr.hostAddress
+                            val host = addr.hostAddress ?: continue
+                            if (isWifiOrAp && addr.isSiteLocalAddress) {
+                                return host
+                            }
+                            if (addr.isSiteLocalAddress && fallbackSiteLocal == null) {
+                                fallbackSiteLocal = host
+                            } else if (fallbackAnyIpv4 == null) {
+                                fallbackAnyIpv4 = host
+                            }
                         }
                     }
                 }
             }
-            return runCatching {
+            val wifiManagerIp = runCatching {
                 @Suppress("DEPRECATION")
                 val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
                 @Suppress("DEPRECATION")
@@ -639,6 +705,8 @@ class WifiTransferServer(
                     )
                 } else null
             }.getOrNull()
+
+            return wifiManagerIp ?: fallbackSiteLocal ?: fallbackAnyIpv4
         }
     }
 }

@@ -169,31 +169,41 @@ class VaultEncryptedDataSource(
                 throw IOException("Position ${dataSpec.position} past end of vault file $fileLength")
             }
 
-            val blockAlignedPos = (dataSpec.position / 16L) * 16L
-            randomFile.seek(blockAlignedPos)
+            try {
+                val blockAlignedPos = (dataSpec.position / 16L) * 16L
+                randomFile.seek(blockAlignedPos)
 
-            val ivBytes = VaultCrypto.hexToBytes(entity.ivHex)
-            val key = keyProvider.getOrCreateMasterKey()
-            val (decryptCipher, skipBytes) = VaultCrypto.createSeekingDecryptCipher(
-                key = key,
-                baseIv = ivBytes,
-                byteOffset = dataSpec.position
-            )
+                val ivBytes = VaultCrypto.hexToBytes(entity.ivHex)
+                val key = keyProvider.getOrCreateMasterKey()
+                val (decryptCipher, skipBytes) = VaultCrypto.createSeekingDecryptCipher(
+                    key = key,
+                    baseIv = ivBytes,
+                    byteOffset = dataSpec.position
+                )
 
-            if (skipBytes > 0) {
-                val alignmentBuf = ByteArray(skipBytes)
-                val read = randomFile.read(alignmentBuf)
-                if (read > 0) {
-                    decryptCipher.update(alignmentBuf, 0, read)
+                if (skipBytes > 0) {
+                    val alignmentBuf = ByteArray(skipBytes)
+                    try {
+                        val read = randomFile.read(alignmentBuf)
+                        if (read > 0) {
+                            decryptCipher.update(alignmentBuf, 0, read)
+                        }
+                    } finally {
+                        VaultCrypto.zeroize(alignmentBuf)
+                    }
                 }
-            }
 
-            ctrCipher = decryptCipher
-            val available = fileLength - dataSpec.position
-            bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-                minOf(available, dataSpec.length)
-            } else {
-                available
+                ctrCipher = decryptCipher
+                val available = fileLength - dataSpec.position
+                bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                    minOf(available, dataSpec.length)
+                } else {
+                    available
+                }
+            } catch (t: Throwable) {
+                randomFile.close()
+                raf = null
+                throw IOException("Failed to initialize legacy vault cipher", t)
             }
         }
 
@@ -288,19 +298,23 @@ class VaultEncryptedDataSource(
         val activeCipher = ctrCipher ?: return C.RESULT_END_OF_INPUT
         val toRead = minOf(length.toLong(), bytesRemaining).toInt()
         val encryptedBuf = ByteArray(toRead)
-        val bytesRead = file.read(encryptedBuf, 0, toRead)
-        if (bytesRead == -1) {
-            return C.RESULT_END_OF_INPUT
-        }
+        try {
+            val bytesRead = file.read(encryptedBuf, 0, toRead)
+            if (bytesRead == -1) {
+                return C.RESULT_END_OF_INPUT
+            }
 
-        val decrypted = activeCipher.update(encryptedBuf, 0, bytesRead)
-        if (decrypted != null && decrypted.isNotEmpty()) {
-            System.arraycopy(decrypted, 0, buffer, offset, decrypted.size)
-            VaultCrypto.zeroize(decrypted)
+            val decrypted = activeCipher.update(encryptedBuf, 0, bytesRead)
+            if (decrypted != null && decrypted.isNotEmpty()) {
+                System.arraycopy(decrypted, 0, buffer, offset, decrypted.size)
+                VaultCrypto.zeroize(decrypted)
+            }
+            bytesRemaining -= bytesRead
+            bytesTransferred(bytesRead)
+            return bytesRead
+        } finally {
+            VaultCrypto.zeroize(encryptedBuf)
         }
-        bytesRemaining -= bytesRead
-        bytesTransferred(bytesRead)
-        return bytesRead
     }
 
     override fun getUri(): Uri? = uri

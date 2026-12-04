@@ -111,12 +111,28 @@ lifecycleScope.launch {
 ## 4. Custom DataSource & Service Integration
 
 - **Custom DataSource (e.g., encrypted/authenticated streams)**: Supply `customDataSourceFactory` in `PdPlayerConfig`.
-- **MediaSessionService / Background Service**: Build your own `MediaSessionService` using `PdCoreRenderersFactory` and `PdBalanceAndBoostAudioProcessor`, or bind a `MediaController` directly to `PdPlayerController.attachExternalPlayer(mediaController)`.
+- **MediaSessionService / Background Service**: Build your own `MediaSessionService` using `PdCoreRenderersFactory` and `PdBalanceAndBoostAudioProcessor`, and connect `PdPlayerController` cleanly either via:
+  - Constructor `externalPlayerProvider: (suspend () -> Player)?`, or
+  - `controller.attachExternalPlayer(mediaController)`, while forwarding service `AnalyticsListener` codec info via `updateExternalVideoDecoderTelemetry(...)`, `updateExternalAudioDecoderTelemetry(...)`, and `updateExternalVideoFormatTelemetry(...)`.
 - **Audio Effects**: Call `controller.applyAudioFx(PdAudioFxConfig(...))` at runtime for equalizer bands, bass boost, virtualizer, mono mix, L/R balance, treble shelf, and distortion-protected volume boost.
 
 ---
 
-## 5. Audio Player View & Error Handling
+## 5. Required Android Permissions & Manifest Notes
+
+Minimum manifest permissions depend on which playback capabilities your host app uses:
+
+| Feature | Permission / Declaration | Notes |
+| --- | --- | --- |
+| Network streaming (`https://`, `http://`, `rtsp://`) | `android.permission.INTERNET` | Install-time permission; enable `usesCleartextTraffic="false"` by default |
+| Local file playback without broad storage access (Recommended) | None (SAF `OpenDocument`) | Zero-permission system file picker as shown in `:pdplayer-sample` |
+| Shared media library browsing (`MediaStore`) | `READ_MEDIA_VIDEO`, `READ_MEDIA_AUDIO` (API 33+) / `READ_EXTERNAL_STORAGE` (maxSdkVersion 32) | Request only if scanning all device folders; screenshot/extract tools guard `RELATIVE_PATH`/`IS_PENDING` for API 24–28 (`< Q`) compatibility |
+| Background `MediaSessionService` playback | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `POST_NOTIFICATIONS` (API 33+), `WAKE_MODE` | Required for Android 14+ background notification controls |
+| Picture-in-Picture | `android:supportsPictureInPicture="true"` & `android:configChanges="screenSize\|smallestScreenSize\|screenLayout\|orientation"` | Set on the host playback `Activity` |
+
+---
+
+## 6. Audio Player View & Error Handling
 
 - **`PdAudioPlayerView`**: Pass `playbackState`, an optional Coil `ImageLoader`, and optional `fallbackArtworkPainter`.
 - **`controller.events`**: Collect `SharedFlow<PdPlayerEvent>` for playback start/end, active decoder initialization (`DecoderInitialized`), frame-stepping, and typed `PdPlayerError` subclasses (`SourceError`, `DecoderError`, `NetworkError`, `UnexpectedError`).

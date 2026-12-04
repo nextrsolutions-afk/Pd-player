@@ -5,16 +5,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
-import androidx.media3.common.C
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
-import androidx.media3.common.TrackSelectionOverride
-import androidx.media3.common.Tracks
-import androidx.media3.common.VideoSize
-import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -27,19 +18,23 @@ import com.example.domain.model.MediaType
 import com.example.domain.model.PlaybackTrackInfo
 import com.example.domain.model.RepeatModeOption
 import com.google.common.util.concurrent.ListenableFuture
+import com.pdplayer.core.PdMediaItem
+import com.pdplayer.core.PdPlayerConfig
+import com.pdplayer.core.PdPlayerController
+import com.pdplayer.core.PdPlayerEvent
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
 
 data class PlaybackUiState(
     val currentItem: MediaItemModel? = null,
@@ -70,6 +65,11 @@ data class PlaybackUiState(
     val errorMessage: String? = null
 )
 
+/**
+ * Main application playback coordinator backed by the shared `:pdplayer-core` [PdPlayerController].
+ * Bridges MediaSessionService ([PdPlaybackService]) via async [MediaController], while persisting
+ * Room playback history and per-video preferences in the main app.
+ */
 @OptIn(UnstableApi::class)
 class PlaybackController(
     private val context: Context,
@@ -78,20 +78,64 @@ class PlaybackController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
+    private var connectionDeferred: CompletableDeferred<MediaController>? = null
+
+    private val itemsByUri = ConcurrentHashMap<String, MediaItemModel>()
+
+    val coreController: PdPlayerController = PdPlayerController(
+        context = context,
+        config = PdPlayerConfig(
+            defaultDecoderMode = container.activeDecoderMode.toCore(),
+            userAgent = "PDPlayer/1.0 (Android)"
+        ),
+        externalPlayerProvider = { awaitConnectedMediaController() }
+    )
 
     private val _uiState = MutableStateFlow(PlaybackUiState())
     val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
 
-    private val _activePlayerFlow = MutableStateFlow<Player?>(null)
-    val activePlayerFlow: StateFlow<Player?> = _activePlayerFlow.asStateFlow()
+    val activePlayerFlow: StateFlow<Player?> = coreController.activePlayerFlow
 
-    private var positionTickerJob: Job? = null
-    private var sleepTimerJob: Job? = null
     private var lastSavedPositionTick = 0L
-    private var pendingAction: ((MediaController) -> Unit)? = null
+    private var wasPlaying = false
+
+    init {
+        val initialTel = container.decoderTelemetry.value
+        coreController.updateExternalVideoFormatTelemetry(initialTel.frameRate, initialTel.videoBitrate)
+
+        scope.launch {
+            coreController.state.collect { coreState ->
+                _uiState.value = coreState.toApp { resolveAppItem(it) }
+
+                if (wasPlaying && !coreState.isPlaying) {
+                    saveCurrentProgress()
+                }
+                wasPlaying = coreState.isPlaying
+
+                if (coreState.isPlaying && abs(coreState.positionMs - lastSavedPositionTick) >= 3000L) {
+                    lastSavedPositionTick = coreState.positionMs
+                    saveCurrentProgress()
+                }
+            }
+        }
+
+        scope.launch {
+            coreController.events.collect { event ->
+                if (event is PdPlayerEvent.PlaybackEnded) {
+                    saveCurrentProgress()
+                }
+            }
+        }
+    }
+
+    private fun resolveAppItem(coreItem: PdMediaItem): MediaItemModel {
+        return itemsByUri[coreItem.uri.toString()] ?: coreItem.toApp()
+    }
 
     fun ensureConnected() {
         if (mediaController != null || controllerFuture != null) return
+        val deferred = CompletableDeferred<MediaController>()
+        connectionDeferred = deferred
         val sessionToken = SessionToken(context, ComponentName(context, PdPlaybackService::class.java))
         val future = MediaController.Builder(context, sessionToken).buildAsync()
         controllerFuture = future
@@ -99,166 +143,23 @@ class PlaybackController(
             runCatching {
                 val controller = future.get()
                 mediaController = controller
-                _activePlayerFlow.value = controller
-                attachListeners(controller)
-                startPositionTicker()
-                pendingAction?.invoke(controller)
-                pendingAction = null
+                coreController.attachExternalPlayer(controller)
+                deferred.complete(controller)
             }.onFailure { err ->
-                _uiState.update { it.copy(errorMessage = err.message ?: "Playback service error") }
                 controllerFuture = null
+                connectionDeferred = null
+                deferred.completeExceptionally(err)
             }
         }, ContextCompat.getMainExecutor(context))
     }
 
-    private fun withController(block: (MediaController) -> Unit) {
-        val current = mediaController
-        if (current != null) {
-            block(current)
-        } else {
-            pendingAction = block
-            ensureConnected()
+    private suspend fun awaitConnectedMediaController(): MediaController {
+        mediaController?.let { return it }
+        ensureConnected()
+        val deferred = connectionDeferred ?: CompletableDeferred<MediaController>().also {
+            connectionDeferred = it
         }
-    }
-
-    private fun attachListeners(player: Player) {
-        player.addListener(object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                _uiState.update { it.copy(isPlaying = isPlaying) }
-                if (!isPlaying) saveCurrentProgress()
-            }
-
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                val buffering = playbackState == Player.STATE_BUFFERING
-                _uiState.update {
-                    it.copy(
-                        isBuffering = buffering,
-                        durationMs = player.duration.takeIf { d -> d > 0 } ?: it.durationMs
-                    )
-                }
-                if (playbackState == Player.STATE_ENDED) {
-                    saveCurrentProgress()
-                }
-            }
-
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                val idx = player.currentMediaItemIndex
-                val queueItem = _uiState.value.queue.getOrNull(idx)
-                _uiState.update {
-                    it.copy(
-                        currentIndex = idx,
-                        currentItem = queueItem ?: it.currentItem,
-                        abRepeatStartMs = null,
-                        abRepeatEndMs = null,
-                        activeSubtitleCues = emptyList(),
-                        errorMessage = null
-                    )
-                }
-            }
-
-            override fun onVideoSizeChanged(videoSize: VideoSize) {
-                _uiState.update {
-                    it.copy(videoWidth = videoSize.width, videoHeight = videoSize.height)
-                }
-            }
-
-            override fun onTracksChanged(tracks: Tracks) {
-                parseTracks(tracks)
-            }
-
-            override fun onCues(cueGroup: CueGroup) {
-                val lines = cueGroup.cues.mapNotNull { cue -> cue.text?.toString()?.trim() }
-                    .filter { it.isNotEmpty() }
-                _uiState.update { it.copy(activeSubtitleCues = lines) }
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                _uiState.update {
-                    it.copy(
-                        isPlaying = false,
-                        errorMessage = error.localizedMessage ?: "Playback failed (${error.errorCodeName})"
-                    )
-                }
-            }
-        })
-    }
-
-    private fun parseTracks(tracks: Tracks) {
-        val audioList = mutableListOf<PlaybackTrackInfo>()
-        val subList = mutableListOf<PlaybackTrackInfo>()
-
-        tracks.groups.forEachIndexed { groupIdx, group ->
-            for (trackIdx in 0 until group.length) {
-                val format = group.getTrackFormat(trackIdx)
-                val selected = group.isTrackSelected(trackIdx)
-                val supported = group.isTrackSupported(trackIdx)
-                val lang = format.language?.takeIf { it != "und" }
-                val baseLabel = format.label ?: lang?.uppercase() ?: "Track ${trackIdx + 1}"
-
-                when (group.type) {
-                    C.TRACK_TYPE_AUDIO -> {
-                        val ch = if (format.channelCount > 0) " • ${format.channelCount}ch" else ""
-                        audioList.add(
-                            PlaybackTrackInfo(
-                                groupIndex = groupIdx,
-                                trackIndex = trackIdx,
-                                label = "$baseLabel$ch",
-                                language = lang,
-                                codec = format.sampleMimeType,
-                                channelCount = format.channelCount,
-                                sampleRate = format.sampleRate,
-                                bitrate = format.bitrate,
-                                isSelected = selected,
-                                isSupported = supported
-                            )
-                        )
-                    }
-                    C.TRACK_TYPE_TEXT -> {
-                        subList.add(
-                            PlaybackTrackInfo(
-                                groupIndex = groupIdx,
-                                trackIndex = trackIdx,
-                                label = baseLabel,
-                                language = lang,
-                                codec = format.sampleMimeType,
-                                isSelected = selected,
-                                isSupported = supported
-                            )
-                        )
-                    }
-                }
-            }
-        }
-        _uiState.update { it.copy(audioTracks = audioList, subtitleTracks = subList) }
-    }
-
-    private fun startPositionTicker() {
-        positionTickerJob?.cancel()
-        positionTickerJob = scope.launch {
-            while (isActive) {
-                val p = mediaController
-                if (p != null && p.mediaItemCount > 0) {
-                    val pos = p.currentPosition.coerceAtLeast(0L)
-                    val dur = p.duration.takeIf { it > 0 } ?: _uiState.value.durationMs
-                    _uiState.update { it.copy(positionMs = pos, durationMs = dur) }
-
-                    // Check A-B repeat loop
-                    val state = _uiState.value
-                    val a = state.abRepeatStartMs
-                    val b = state.abRepeatEndMs
-                    if (a != null && b != null && b > a && pos >= b) {
-                        p.seekTo(a)
-                    }
-
-                    // Persist resume position every ~3 seconds during playback
-                    if (p.isPlaying && kotlin.math.abs(pos - lastSavedPositionTick) >= 3000L) {
-                        lastSavedPositionTick = pos
-                        saveCurrentProgress()
-                    }
-                }
-                delay(250L)
-            }
-        }
+        return deferred.await()
     }
 
     fun playMedia(
@@ -266,6 +167,11 @@ class PlaybackController(
         queue: List<MediaItemModel> = listOf(item),
         audioOnly: Boolean = item.mediaType == MediaType.AUDIO
     ) {
+        itemsByUri.clear()
+        queue.forEach { itemsByUri[it.uri.toString()] = it }
+        itemsByUri[item.uri.toString()] = item
+        lastSavedPositionTick = 0L
+
         scope.launch {
             val prepared = withContext(Dispatchers.IO) {
                 val prefs = container.preferencesRepository.preferencesFlow.first()
@@ -292,263 +198,103 @@ class PlaybackController(
                     extSubUri = container.subtitleEngine.findMatchingExternalSubtitle(item)
                 }
 
-                val startIdx = queue.indexOfFirst { it.uri == item.uri }.coerceAtLeast(0)
-                val mediaItems = queue.mapIndexed { idx, qItem ->
-                    val subConfig = if (idx == startIdx && extSubUri != null) {
-                        container.subtitleEngine.prepareExternalSubtitle(
-                            extSubUri,
-                            prefs.subtitles.encodingCharset,
-                            effectiveDelay
-                        ).getOrNull()?.config
-                    } else null
-                    buildMedia3Item(qItem, subConfig)
-                }
-                PreparedPlayback(
+                PreparedPlaybackConfig(
                     startPos = startPos,
-                    startIdx = startIdx,
                     effectiveSpeed = effectiveSpeed,
                     effectiveAspect = effectiveAspect,
                     effectiveDecoder = effectiveDecoder,
                     effectiveDelay = effectiveDelay,
                     effectiveRotation = effectiveRotation,
                     extSubUri = extSubUri,
-                    mediaItems = mediaItems
+                    subtitleEncoding = prefs.subtitles.encodingCharset
                 )
             }
 
-            _uiState.update {
-                it.copy(
-                    currentItem = item,
-                    queue = queue,
-                    currentIndex = prepared.startIdx,
-                    audioOnlyMode = audioOnly,
-                    playbackSpeed = prepared.effectiveSpeed,
-                    aspectRatioMode = prepared.effectiveAspect,
-                    decoderMode = prepared.effectiveDecoder,
-                    subtitleDelayMs = prepared.effectiveDelay,
-                    externalSubtitleUri = prepared.extSubUri,
-                    externalSubtitleLabel = prepared.extSubUri?.lastPathSegment,
-                    rotationDegrees = prepared.effectiveRotation,
-                    abRepeatStartMs = null,
-                    abRepeatEndMs = null,
-                    errorMessage = null
-                )
-            }
-
-            withController { player ->
-                player.setMediaItems(prepared.mediaItems, prepared.startIdx, prepared.startPos)
-                player.playbackParameters = PlaybackParameters(prepared.effectiveSpeed)
-                player.prepare()
-                player.play()
-            }
+            coreController.playMedia(
+                item = item.toCore(),
+                queue = queue.map { it.toCore() },
+                startPositionMs = prepared.startPos,
+                audioOnly = audioOnly,
+                externalSubtitleUri = prepared.extSubUri,
+                subtitleEncoding = prepared.subtitleEncoding,
+                subtitleDelayMs = prepared.effectiveDelay,
+                autoPlay = true,
+                playbackSpeed = prepared.effectiveSpeed,
+                aspectRatioMode = prepared.effectiveAspect.toCore(),
+                decoderMode = prepared.effectiveDecoder.toCore(),
+                rotationDegrees = prepared.effectiveRotation
+            )
         }
     }
 
-    private data class PreparedPlayback(
+    private data class PreparedPlaybackConfig(
         val startPos: Long,
-        val startIdx: Int,
         val effectiveSpeed: Float,
         val effectiveAspect: AspectRatioMode,
         val effectiveDecoder: DecoderMode,
         val effectiveDelay: Long,
         val effectiveRotation: Int,
         val extSubUri: Uri?,
-        val mediaItems: List<MediaItem>
+        val subtitleEncoding: String
     )
 
-    private fun buildMedia3Item(
-        item: MediaItemModel,
-        subtitleConfig: MediaItem.SubtitleConfiguration? = null
-    ): MediaItem {
-        val builder = MediaItem.Builder()
-            .setUri(item.uri)
-            .setMediaId(item.uri.toString())
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(item.title)
-                    .setArtist(item.artist ?: item.folderName)
-                    .setAlbumTitle(item.album)
-                    .build()
-            )
-        if (subtitleConfig != null) {
-            builder.setSubtitleConfigurations(listOf(subtitleConfig))
-        }
-        return builder.build()
-    }
+    fun togglePlayPause() = coreController.togglePlayPause()
 
-    fun togglePlayPause() {
-        withController { p ->
-            if (p.isPlaying) p.pause() else p.play()
-        }
-    }
+    fun pause() = coreController.pause()
 
-    fun pause() {
-        mediaController?.pause()
-    }
+    fun play() = coreController.play()
 
-    fun play() {
-        mediaController?.play()
-    }
+    fun seekTo(positionMs: Long) = coreController.seekTo(positionMs)
 
-    fun seekTo(positionMs: Long) {
-        withController { p ->
-            val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
-            p.seekTo(positionMs.coerceIn(0L, dur))
-        }
-    }
+    fun seekBy(deltaMs: Long) = coreController.seekBy(deltaMs)
 
-    fun seekBy(deltaMs: Long) {
-        withController { p ->
-            val target = (p.currentPosition + deltaMs).coerceAtLeast(0L)
-            val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
-            p.seekTo(target.coerceAtMost(dur))
-        }
-    }
+    fun stepFrame(forward: Boolean) = coreController.stepFrame(forward)
 
-    fun stepFrame(forward: Boolean) {
-        withController { p ->
-            if (p.isPlaying) p.pause()
-            val frameStepMs = computeFrameStepMs(container.decoderTelemetry.value.frameRate)
-            val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
-            val target = if (forward) {
-                (p.currentPosition + frameStepMs).coerceAtMost(dur)
-            } else {
-                (p.currentPosition - frameStepMs).coerceAtLeast(0L)
-            }
-            p.seekTo(target)
-        }
-    }
+    internal fun computeFrameStepMs(fps: Float): Long = coreController.computeFrameStepMs(fps)
 
-    internal fun computeFrameStepMs(fps: Float): Long {
-        return if (fps in 1f..240f) {
-            kotlin.math.round(1000f / fps).toLong().coerceIn(8L, 100L)
-        } else {
-            33L
-        }
-    }
+    fun playNext() = coreController.playNext()
 
-    fun playNext() {
-        withController { p ->
-            if (p.hasNextMediaItem()) p.seekToNextMediaItem()
-        }
-    }
+    fun playPrevious() = coreController.playPrevious()
 
-    fun playPrevious() {
-        withController { p ->
-            if (p.currentPosition > 3500L) {
-                p.seekTo(0L)
-            } else if (p.hasPreviousMediaItem()) {
-                p.seekToPreviousMediaItem()
-            }
-        }
-    }
-
-    fun jumpToQueueIndex(index: Int) {
-        withController { p ->
-            if (index in 0 until p.mediaItemCount) {
-                p.seekTo(index, 0L)
-                p.play()
-            }
-        }
-    }
+    fun jumpToQueueIndex(index: Int) = coreController.jumpToQueueIndex(index)
 
     fun setPlaybackSpeed(speed: Float) {
-        val clamped = speed.coerceIn(0.25f, 4.0f)
-        _uiState.update { it.copy(playbackSpeed = clamped) }
-        withController { p -> p.playbackParameters = PlaybackParameters(clamped) }
+        coreController.setPlaybackSpeed(speed)
         persistCurrentVideoSettings()
     }
 
-    fun setTemporarySpeed(speed: Float?) {
-        val target = (speed ?: _uiState.value.playbackSpeed).coerceIn(0.25f, 4.0f)
-        mediaController?.playbackParameters = PlaybackParameters(target)
-    }
+    fun setTemporarySpeed(speed: Float?) = coreController.setTemporarySpeed(speed)
 
-    fun setRepeatMode(option: RepeatModeOption) {
-        _uiState.update { it.copy(repeatMode = option) }
-        withController { p ->
-            p.repeatMode = when (option) {
-                RepeatModeOption.OFF -> Player.REPEAT_MODE_OFF
-                RepeatModeOption.ONE -> Player.REPEAT_MODE_ONE
-                RepeatModeOption.ALL -> Player.REPEAT_MODE_ALL
-            }
-        }
-    }
+    fun setRepeatMode(option: RepeatModeOption) = coreController.setRepeatMode(option.toCore())
 
-    fun toggleShuffle() {
-        val next = !_uiState.value.shuffleEnabled
-        _uiState.update { it.copy(shuffleEnabled = next) }
-        withController { p -> p.shuffleModeEnabled = next }
-    }
+    fun toggleShuffle() = coreController.toggleShuffle()
 
     fun setAspectRatio(mode: AspectRatioMode) {
-        _uiState.update { it.copy(aspectRatioMode = mode) }
+        coreController.setAspectRatio(mode.toCore())
         persistCurrentVideoSettings()
     }
 
     fun rotateVideo90() {
-        val next = (_uiState.value.rotationDegrees + 90) % 360
-        _uiState.update { it.copy(rotationDegrees = next) }
+        coreController.rotateVideo90()
         persistCurrentVideoSettings()
     }
 
-    fun toggleAudioOnlyMode() {
-        _uiState.update { it.copy(audioOnlyMode = !it.audioOnlyMode) }
-    }
+    fun toggleAudioOnlyMode() = coreController.toggleAudioOnlyMode()
 
     fun setDecoderMode(mode: DecoderMode) {
         container.activeDecoderMode = mode
         container.resetVideoDecoderTelemetrySwitching()
-        _uiState.update { it.copy(decoderMode = mode, errorMessage = null) }
+        coreController.setDecoderMode(mode.toCore())
         persistCurrentVideoSettings()
-        withController { p ->
-            val pos = p.currentPosition
-            val wasPlaying = p.isPlaying
-            p.stop()
-            p.prepare()
-            p.seekTo(pos)
-            p.playWhenReady = wasPlaying
-        }
     }
 
-    fun retryCurrentMedia() {
-        _uiState.update { it.copy(errorMessage = null) }
-        withController { p ->
-            val pos = p.currentPosition.coerceAtLeast(0L)
-            p.prepare()
-            if (pos > 0L) p.seekTo(pos)
-            p.play()
-        }
-    }
+    fun retryCurrentMedia() = coreController.retry()
 
-    fun selectAudioTrack(track: PlaybackTrackInfo) {
-        withController { p ->
-            val group = p.currentTracks.groups.getOrNull(track.groupIndex) ?: return@withController
-            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, track.trackIndex))
-                .build()
-        }
-    }
+    fun selectAudioTrack(track: PlaybackTrackInfo) = coreController.selectAudioTrack(track.toCore())
 
-    fun selectSubtitleTrack(track: PlaybackTrackInfo) {
-        withController { p ->
-            val group = p.currentTracks.groups.getOrNull(track.groupIndex) ?: return@withController
-            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, track.trackIndex))
-                .build()
-        }
-    }
+    fun selectSubtitleTrack(track: PlaybackTrackInfo) = coreController.selectSubtitleTrack(track.toCore())
 
-    fun disableSubtitles() {
-        withController { p ->
-            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                .build()
-        }
-        _uiState.update { it.copy(activeSubtitleCues = emptyList()) }
-    }
+    fun disableSubtitles() = coreController.disableSubtitles()
 
     fun launchAttachExternalSubtitle(
         uri: Uri,
@@ -562,92 +308,42 @@ class PlaybackController(
     }
 
     suspend fun attachExternalSubtitle(uri: Uri, encodingOverride: String? = null): Result<String> {
-        val item = _uiState.value.currentItem ?: return Result.failure(IllegalStateException("No active media"))
-        val delayMs = _uiState.value.subtitleDelayMs
-        val prep = withContext(Dispatchers.IO) {
-            val encoding = encodingOverride ?: container.preferencesRepository.preferencesFlow.first().subtitles.encodingCharset
-            container.subtitleEngine.prepareExternalSubtitle(uri, encoding, delayMs)
+        val encoding = withContext(Dispatchers.IO) {
+            encodingOverride ?: container.preferencesRepository.preferencesFlow.first().subtitles.encodingCharset
         }
-        prep.onSuccess { result ->
-            _uiState.update {
-                it.copy(
-                    externalSubtitleUri = uri,
-                    externalSubtitleLabel = result.config.label ?: uri.lastPathSegment
-                )
-            }
+        val result = coreController.attachExternalSubtitle(uri, encoding)
+        if (result.isSuccess) {
             persistCurrentVideoSettings()
-            withController { p ->
-                val idx = p.currentMediaItemIndex.coerceAtLeast(0)
-                val pos = p.currentPosition
-                val wasPlaying = p.isPlaying
-                val updatedItem = buildMedia3Item(item, result.config)
-                p.replaceMediaItem(idx, updatedItem)
-                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                    .build()
-                p.seekTo(idx, pos)
-                p.prepare()
-                p.playWhenReady = wasPlaying
-            }
         }
-        return prep.map { it.formatLabel }
+        return result
     }
 
     fun updateSubtitleDelay(newDelayMs: Long) {
-        _uiState.update { it.copy(subtitleDelayMs = newDelayMs) }
-        persistCurrentVideoSettings()
-        val extUri = _uiState.value.externalSubtitleUri
-        if (extUri != null) {
-            launchAttachExternalSubtitle(extUri)
-        }
-    }
-
-    fun setAbPointA() {
-        val pos = mediaController?.currentPosition ?: return
-        _uiState.update { it.copy(abRepeatStartMs = pos, abRepeatEndMs = null) }
-    }
-
-    fun setAbPointB() {
-        val pos = mediaController?.currentPosition ?: return
-        val a = _uiState.value.abRepeatStartMs ?: 0L
-        if (pos > a + 500L) {
-            _uiState.update { it.copy(abRepeatEndMs = pos) }
-        }
-    }
-
-    fun clearAbRepeat() {
-        _uiState.update { it.copy(abRepeatStartMs = null, abRepeatEndMs = null) }
-    }
-
-    fun startSleepTimer(minutes: Int) {
-        sleepTimerJob?.cancel()
-        if (minutes <= 0) {
-            _uiState.update { it.copy(sleepTimerRemainingSec = null) }
-            return
-        }
-        sleepTimerJob = scope.launch {
-            var remaining = minutes * 60
-            while (remaining > 0 && isActive) {
-                _uiState.update { it.copy(sleepTimerRemainingSec = remaining) }
-                delay(1000L)
-                remaining--
+        scope.launch {
+            val encoding = withContext(Dispatchers.IO) {
+                container.preferencesRepository.preferencesFlow.first().subtitles.encodingCharset
             }
-            _uiState.update { it.copy(sleepTimerRemainingSec = null) }
-            pause()
+            coreController.updateSubtitleDelay(newDelayMs, encoding)
+            persistCurrentVideoSettings()
         }
     }
 
-    fun cancelSleepTimer() {
-        sleepTimerJob?.cancel()
-        sleepTimerJob = null
-        _uiState.update { it.copy(sleepTimerRemainingSec = null) }
-    }
+    fun setAbPointA() = coreController.setAbPointA()
+
+    fun setAbPointB() = coreController.setAbPointB()
+
+    fun clearAbRepeat() = coreController.clearAbRepeat()
+
+    fun startSleepTimer(minutes: Int) = coreController.startSleepTimer(minutes)
+
+    fun cancelSleepTimer() = coreController.cancelSleepTimer()
 
     fun saveCurrentProgress() {
-        val item = _uiState.value.currentItem ?: return
+        val state = _uiState.value
+        val item = state.currentItem ?: return
         if (item.isPrivate) return // Do not leak private vault filenames into general playback history
-        val pos = mediaController?.currentPosition ?: _uiState.value.positionMs
-        val dur = mediaController?.duration?.takeIf { it > 0 } ?: _uiState.value.durationMs
+        val pos = mediaController?.currentPosition ?: state.positionMs
+        val dur = mediaController?.duration?.takeIf { it > 0 } ?: state.durationMs
         scope.launch {
             container.mediaRepository.recordPlaybackProgress(
                 uri = item.uri.toString(),
@@ -678,19 +374,16 @@ class PlaybackController(
         }
     }
 
-    fun clearError() {
-        _uiState.update { it.copy(errorMessage = null) }
-    }
+    fun clearError() = coreController.clearError()
 
     fun release() {
-        positionTickerJob?.cancel()
-        positionTickerJob = null
-        sleepTimerJob?.cancel()
-        sleepTimerJob = null
-        pendingAction = null
+        coreController.release()
+        connectionDeferred?.cancel()
+        connectionDeferred = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
         mediaController = null
-        _activePlayerFlow.value = null
+        itemsByUri.clear()
+        scope.cancel()
     }
 }

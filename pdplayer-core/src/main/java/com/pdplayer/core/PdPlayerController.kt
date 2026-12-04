@@ -49,7 +49,8 @@ import kotlinx.coroutines.withContext
 @OptIn(UnstableApi::class)
 class PdPlayerController(
     context: Context,
-    private val config: PdPlayerConfig = PdPlayerConfig()
+    private val config: PdPlayerConfig = PdPlayerConfig(),
+    private val externalPlayerProvider: (suspend () -> Player)? = null
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -187,7 +188,85 @@ class PdPlayerController(
         ownsPlayerInstance = false
         _activePlayerFlow.value = player
         player.addListener(playerListener)
+        syncFromPlayer(player)
         startPositionTicker()
+    }
+
+    private fun syncFromPlayer(player: Player) {
+        val repeat = when (player.repeatMode) {
+            Player.REPEAT_MODE_ONE -> PdRepeatMode.ONE
+            Player.REPEAT_MODE_ALL -> PdRepeatMode.ALL
+            else -> PdRepeatMode.OFF
+        }
+        val videoSize = player.videoSize
+        _state.update {
+            it.copy(
+                isPlaying = player.isPlaying,
+                isBuffering = player.playbackState == Player.STATE_BUFFERING,
+                durationMs = player.duration.takeIf { d -> d > 0 } ?: it.durationMs,
+                positionMs = player.currentPosition.coerceAtLeast(0L),
+                playbackSpeed = player.playbackParameters.speed.coerceIn(0.25f, 4.0f),
+                repeatMode = repeat,
+                shuffleEnabled = player.shuffleModeEnabled,
+                videoWidth = if (videoSize.width > 0) videoSize.width else it.videoWidth,
+                videoHeight = if (videoSize.height > 0) videoSize.height else it.videoHeight
+            )
+        }
+        if (player.currentTracks.groups.isNotEmpty()) {
+            parseTracks(player.currentTracks)
+        }
+    }
+
+    fun updateExternalVideoDecoderTelemetry(decoderName: String, isHardware: Boolean) {
+        _decoderTelemetry.update {
+            it.copy(videoDecoderName = decoderName, isHardwareVideoDecoder = isHardware)
+        }
+        _events.tryEmit(PdPlayerEvent.DecoderInitialized(decoderName, isHardware))
+    }
+
+    fun updateExternalAudioDecoderTelemetry(decoderName: String) {
+        _decoderTelemetry.update { it.copy(audioDecoderName = decoderName) }
+    }
+
+    fun updateExternalVideoFormatTelemetry(frameRate: Float, videoBitrate: Int) {
+        _decoderTelemetry.update {
+            it.copy(frameRate = frameRate, videoBitrate = videoBitrate)
+        }
+    }
+
+    fun resetDecoderTelemetrySwitching() {
+        _decoderTelemetry.update {
+            it.copy(videoDecoderName = "Switching...", isHardwareVideoDecoder = null)
+        }
+    }
+
+    private suspend fun ensurePlayerOrExternal(): Player {
+        check(!isReleased) { "PdPlayerController has already been released" }
+        managedPlayer?.let { return it }
+        externalPlayerProvider?.let { provider ->
+            val ext = provider.invoke()
+            attachExternalPlayer(ext)
+            return ext
+        }
+        return ensurePlayer()
+    }
+
+    private fun withManagedOrExternalPlayer(action: (Player) -> Unit) {
+        if (isReleased) return
+        val current = managedPlayer
+        if (current != null) {
+            action(current)
+        } else if (externalPlayerProvider != null) {
+            scope.launch {
+                runCatching { ensurePlayerOrExternal() }
+                    .onSuccess { player -> action(player) }
+                    .onFailure { err ->
+                        val mapped = PdPlayerError.UnexpectedError(err.message ?: "Playback service error", err)
+                        _state.update { it.copy(error = mapped) }
+                        _events.tryEmit(PdPlayerEvent.ErrorOccurred(mapped))
+                    }
+            }
+        }
     }
 
     fun ensurePlayer(): Player {
@@ -251,10 +330,15 @@ class PdPlayerController(
         externalSubtitleUri: Uri? = null,
         subtitleEncoding: String = "UTF-8",
         subtitleDelayMs: Long = 0L,
-        autoPlay: Boolean = true
+        autoPlay: Boolean = true,
+        playbackSpeed: Float? = null,
+        aspectRatioMode: PdAspectRatioMode? = null,
+        decoderMode: PdDecoderMode? = null,
+        rotationDegrees: Int? = null
     ) {
         if (isReleased) return
         scope.launch {
+            decoderMode?.let { activeDecoderMode = it }
             val startIdx = queue.indexOfFirst { it.uri == item.uri }.coerceAtLeast(0)
             val mediaItems = withContext(Dispatchers.IO) {
                 queue.mapIndexed { idx, qItem ->
@@ -266,12 +350,17 @@ class PdPlayerController(
                 }
             }
 
+            val resolvedSpeed = (playbackSpeed ?: _state.value.playbackSpeed).coerceIn(0.25f, 4.0f)
             _state.update {
                 it.copy(
                     currentItem = item,
                     queue = queue,
                     currentIndex = startIdx,
                     audioOnlyMode = audioOnly,
+                    playbackSpeed = resolvedSpeed,
+                    aspectRatioMode = aspectRatioMode ?: it.aspectRatioMode,
+                    decoderMode = decoderMode ?: it.decoderMode,
+                    rotationDegrees = rotationDegrees ?: it.rotationDegrees,
                     subtitleDelayMs = subtitleDelayMs,
                     externalSubtitleUri = externalSubtitleUri,
                     externalSubtitleLabel = externalSubtitleUri?.lastPathSegment,
@@ -281,11 +370,18 @@ class PdPlayerController(
                 )
             }
 
-            val player = ensurePlayer()
-            player.setMediaItems(mediaItems, startIdx, startPositionMs.coerceAtLeast(0L))
-            player.playbackParameters = PlaybackParameters(_state.value.playbackSpeed)
-            player.prepare()
-            player.playWhenReady = autoPlay
+            runCatching { ensurePlayerOrExternal() }
+                .onSuccess { player ->
+                    player.setMediaItems(mediaItems, startIdx, startPositionMs.coerceAtLeast(0L))
+                    player.playbackParameters = PlaybackParameters(resolvedSpeed)
+                    player.prepare()
+                    player.playWhenReady = autoPlay
+                }
+                .onFailure { err ->
+                    val mapped = PdPlayerError.UnexpectedError(err.message ?: "Playback service error", err)
+                    _state.update { it.copy(error = mapped) }
+                    _events.tryEmit(PdPlayerEvent.ErrorOccurred(mapped))
+                }
         }
     }
 
@@ -298,31 +394,35 @@ class PdPlayerController(
     }
 
     fun togglePlayPause() {
-        val p = managedPlayer ?: return
-        if (p.isPlaying) p.pause() else p.play()
+        withManagedOrExternalPlayer { p ->
+            if (p.isPlaying) p.pause() else p.play()
+        }
     }
 
     fun seekTo(positionMs: Long) {
-        val p = managedPlayer ?: return
-        val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
-        p.seekTo(positionMs.coerceIn(0L, dur))
+        withManagedOrExternalPlayer { p ->
+            val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+            p.seekTo(positionMs.coerceIn(0L, dur))
+        }
     }
 
     fun seekBy(deltaMs: Long) {
-        val p = managedPlayer ?: return
-        val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
-        p.seekTo((p.currentPosition + deltaMs).coerceIn(0L, dur))
+        withManagedOrExternalPlayer { p ->
+            val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+            p.seekTo((p.currentPosition + deltaMs).coerceIn(0L, dur))
+        }
     }
 
     fun stepFrame(forward: Boolean) {
-        val p = managedPlayer ?: return
-        if (p.isPlaying) p.pause()
-        val step = computeFrameStepMs(_decoderTelemetry.value.frameRate)
-        val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
-        val target = if (forward) (p.currentPosition + step).coerceAtMost(dur)
-        else (p.currentPosition - step).coerceAtLeast(0L)
-        p.seekTo(target)
-        _events.tryEmit(PdPlayerEvent.FrameStepped(forward, target))
+        withManagedOrExternalPlayer { p ->
+            if (p.isPlaying) p.pause()
+            val step = computeFrameStepMs(_decoderTelemetry.value.frameRate)
+            val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+            val target = if (forward) (p.currentPosition + step).coerceAtMost(dur)
+            else (p.currentPosition - step).coerceAtLeast(0L)
+            p.seekTo(target)
+            _events.tryEmit(PdPlayerEvent.FrameStepped(forward, target))
+        }
     }
 
     fun computeFrameStepMs(fps: Float): Long {
@@ -334,31 +434,34 @@ class PdPlayerController(
     }
 
     fun playNext() {
-        val p = managedPlayer ?: return
-        if (p.hasNextMediaItem()) p.seekToNextMediaItem()
+        withManagedOrExternalPlayer { p ->
+            if (p.hasNextMediaItem()) p.seekToNextMediaItem()
+        }
     }
 
     fun playPrevious() {
-        val p = managedPlayer ?: return
-        if (p.currentPosition > 3500L) {
-            p.seekTo(0L)
-        } else if (p.hasPreviousMediaItem()) {
-            p.seekToPreviousMediaItem()
+        withManagedOrExternalPlayer { p ->
+            if (p.currentPosition > 3500L) {
+                p.seekTo(0L)
+            } else if (p.hasPreviousMediaItem()) {
+                p.seekToPreviousMediaItem()
+            }
         }
     }
 
     fun jumpToQueueIndex(index: Int) {
-        val p = managedPlayer ?: return
-        if (index in 0 until p.mediaItemCount) {
-            p.seekTo(index, 0L)
-            p.play()
+        withManagedOrExternalPlayer { p ->
+            if (index in 0 until p.mediaItemCount) {
+                p.seekTo(index, 0L)
+                p.play()
+            }
         }
     }
 
     fun setPlaybackSpeed(speed: Float) {
         val clamped = speed.coerceIn(0.25f, 4.0f)
         _state.update { it.copy(playbackSpeed = clamped) }
-        managedPlayer?.playbackParameters = PlaybackParameters(clamped)
+        withManagedOrExternalPlayer { it.playbackParameters = PlaybackParameters(clamped) }
     }
 
     fun setTemporarySpeed(speed: Float?) {
@@ -368,17 +471,19 @@ class PdPlayerController(
 
     fun setRepeatMode(option: PdRepeatMode) {
         _state.update { it.copy(repeatMode = option) }
-        managedPlayer?.repeatMode = when (option) {
-            PdRepeatMode.OFF -> Player.REPEAT_MODE_OFF
-            PdRepeatMode.ONE -> Player.REPEAT_MODE_ONE
-            PdRepeatMode.ALL -> Player.REPEAT_MODE_ALL
+        withManagedOrExternalPlayer { p ->
+            p.repeatMode = when (option) {
+                PdRepeatMode.OFF -> Player.REPEAT_MODE_OFF
+                PdRepeatMode.ONE -> Player.REPEAT_MODE_ONE
+                PdRepeatMode.ALL -> Player.REPEAT_MODE_ALL
+            }
         }
     }
 
     fun toggleShuffle() {
         val next = !_state.value.shuffleEnabled
         _state.update { it.copy(shuffleEnabled = next) }
-        managedPlayer?.shuffleModeEnabled = next
+        withManagedOrExternalPlayer { it.shuffleModeEnabled = next }
     }
 
     fun setAspectRatio(mode: PdAspectRatioMode) {
@@ -396,11 +501,9 @@ class PdPlayerController(
 
     fun setDecoderMode(mode: PdDecoderMode) {
         activeDecoderMode = mode
-        _decoderTelemetry.update {
-            it.copy(videoDecoderName = "Switching...", isHardwareVideoDecoder = null)
-        }
+        resetDecoderTelemetrySwitching()
         _state.update { it.copy(decoderMode = mode, error = null) }
-        managedPlayer?.let { p ->
+        withManagedOrExternalPlayer { p ->
             val pos = p.currentPosition
             val wasPlaying = p.isPlaying
             p.stop()
@@ -412,7 +515,7 @@ class PdPlayerController(
 
     fun retry() {
         _state.update { it.copy(error = null) }
-        managedPlayer?.let { p ->
+        withManagedOrExternalPlayer { p ->
             val pos = p.currentPosition.coerceAtLeast(0L)
             p.prepare()
             if (pos > 0L) p.seekTo(pos)
@@ -421,25 +524,27 @@ class PdPlayerController(
     }
 
     fun selectAudioTrack(track: PdTrackInfo) {
-        val p = managedPlayer ?: return
-        val group = p.currentTracks.groups.getOrNull(track.groupIndex) ?: return
-        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, track.trackIndex))
-            .build()
+        withManagedOrExternalPlayer { p ->
+            val group = p.currentTracks.groups.getOrNull(track.groupIndex) ?: return@withManagedOrExternalPlayer
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, track.trackIndex))
+                .build()
+        }
     }
 
     fun selectSubtitleTrack(track: PdTrackInfo) {
-        val p = managedPlayer ?: return
-        val group = p.currentTracks.groups.getOrNull(track.groupIndex) ?: return
-        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, track.trackIndex))
-            .build()
+        withManagedOrExternalPlayer { p ->
+            val group = p.currentTracks.groups.getOrNull(track.groupIndex) ?: return@withManagedOrExternalPlayer
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, track.trackIndex))
+                .build()
+        }
     }
 
     fun disableSubtitles() {
-        managedPlayer?.let { p ->
+        withManagedOrExternalPlayer { p ->
             p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                 .build()
@@ -464,7 +569,7 @@ class PdPlayerController(
                     externalSubtitleLabel = result.config.label ?: uri.lastPathSegment
                 )
             }
-            managedPlayer?.let { p ->
+            withManagedOrExternalPlayer { p ->
                 val idx = p.currentMediaItemIndex.coerceAtLeast(0)
                 val pos = p.currentPosition
                 val wasPlaying = p.isPlaying

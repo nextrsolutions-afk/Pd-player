@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -146,6 +147,13 @@ private fun SampleRoot(
                 controller.attachExternalSubtitle(uri, subtitleStyle.encodingCharset)
             }
         }
+    }
+
+    BackHandler(enabled = currentScreen != SampleScreen.HOME) {
+        if (currentScreen == SampleScreen.VIDEO_PLAYER) {
+            controller.pause()
+        }
+        currentScreen = SampleScreen.HOME
     }
 
     when (currentScreen) {

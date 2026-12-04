@@ -74,6 +74,11 @@ fun MediaType.toCore(): PdMediaType = when (this) {
     MediaType.AUDIO -> PdMediaType.AUDIO
 }
 
+fun PdMediaType.toApp(): MediaType = when (this) {
+    PdMediaType.VIDEO -> MediaType.VIDEO
+    PdMediaType.AUDIO -> MediaType.AUDIO
+}
+
 fun MediaItemModel.toCore(): PdMediaItem = PdMediaItem(
     id = id,
     uri = uri,
@@ -84,6 +89,28 @@ fun MediaItemModel.toCore(): PdMediaItem = PdMediaItem(
     absolutePath = absolutePath,
     durationMs = durationMs,
     sizeBytes = sizeBytes,
+    width = width,
+    height = height,
+    mimeType = mimeType,
+    artist = artist,
+    album = album,
+    albumId = albumId,
+    isPrivate = isPrivate,
+    isNetworkStream = isNetworkStream
+)
+
+fun PdMediaItem.toApp(): MediaItemModel = MediaItemModel(
+    id = id,
+    uri = uri,
+    title = title,
+    displayName = displayName,
+    mediaType = mediaType.toApp(),
+    folderName = folderName,
+    folderPath = absolutePath?.substringBeforeLast('/') ?: "",
+    absolutePath = absolutePath,
+    durationMs = durationMs,
+    sizeBytes = sizeBytes,
+    dateAddedSec = 0L,
     width = width,
     height = height,
     mimeType = mimeType,
@@ -210,6 +237,37 @@ fun PlaybackUiState.toCore(): PdPlaybackState = PdPlaybackState(
     abRepeatEndMs = abRepeatEndMs,
     sleepTimerRemainingSec = sleepTimerRemainingSec,
     error = errorMessage?.let { PdPlayerError.UnexpectedError(it) }
+)
+
+fun PdPlaybackState.toApp(
+    resolveItem: (PdMediaItem) -> MediaItemModel = { it.toApp() }
+): PlaybackUiState = PlaybackUiState(
+    currentItem = currentItem?.let(resolveItem),
+    queue = queue.map(resolveItem),
+    currentIndex = currentIndex,
+    isPlaying = isPlaying,
+    isBuffering = isBuffering,
+    positionMs = positionMs,
+    durationMs = durationMs,
+    playbackSpeed = playbackSpeed,
+    repeatMode = repeatMode.toApp(),
+    shuffleEnabled = shuffleEnabled,
+    audioOnlyMode = audioOnlyMode,
+    aspectRatioMode = aspectRatioMode.toApp(),
+    decoderMode = decoderMode.toApp(),
+    videoWidth = videoWidth,
+    videoHeight = videoHeight,
+    rotationDegrees = rotationDegrees,
+    audioTracks = audioTracks.map { it.toApp() },
+    subtitleTracks = subtitleTracks.map { it.toApp() },
+    activeSubtitleCues = activeSubtitleCues,
+    externalSubtitleUri = externalSubtitleUri,
+    externalSubtitleLabel = externalSubtitleLabel,
+    subtitleDelayMs = subtitleDelayMs,
+    abRepeatStartMs = abRepeatStartMs,
+    abRepeatEndMs = abRepeatEndMs,
+    sleepTimerRemainingSec = sleepTimerRemainingSec,
+    errorMessage = errorMessage
 )
 
 fun DecoderTelemetry.toCore(): PdDecoderTelemetry = PdDecoderTelemetry(

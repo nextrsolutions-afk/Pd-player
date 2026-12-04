@@ -187,4 +187,47 @@ class WifiServerSecurityTest {
             tmpFile.delete()
         }
     }
+
+    @Test
+    fun `WifiTransferServer rejects oversized request line (414), oversized header (431), and deleted source file (404)`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val (tmpFile, item) = makeTempMedia(context, "wifi_limits_hdr.mp4", "XYZ".toByteArray(Charsets.UTF_8))
+
+        val server = WifiTransferServer(context)
+        server.start(listOf(item), port = 0)
+        try {
+            val (port, token) = awaitServerStart(server)
+
+            // Oversized request line -> 414
+            Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 5000
+                val hugePath = "/" + "a".repeat(9000)
+                sock.getOutputStream().write("GET $hugePath HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".toByteArray())
+                sock.getOutputStream().flush()
+                val status = sock.getInputStream().bufferedReader().readLine()
+                assertTrue("Expected 414 URI Too Long, got: $status", status.contains("414"))
+            }
+
+            // Oversized header line -> 431
+            Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 5000
+                val hugeHdr = "X-Big: " + "b".repeat(9000)
+                sock.getOutputStream().write(
+                    "GET /?token=$token HTTP/1.1\r\nHost: 127.0.0.1\r\n$hugeHdr\r\n\r\n".toByteArray()
+                )
+                sock.getOutputStream().flush()
+                val status = sock.getInputStream().bufferedReader().readLine()
+                assertTrue("Expected 431 Header Too Large, got: $status", status.contains("431"))
+            }
+
+            // Delete backing file -> /media/0 should return 404 instead of empty 200
+            tmpFile.delete()
+            val goneConn = URL("http://127.0.0.1:$port/media/0?token=$token").openConnection() as HttpURLConnection
+            assertEquals(404, goneConn.responseCode)
+            goneConn.disconnect()
+        } finally {
+            server.stop()
+            tmpFile.delete()
+        }
+    }
 }

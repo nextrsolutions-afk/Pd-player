@@ -105,4 +105,27 @@ class PdPlayerControllerTest {
         assertEquals(1000L, subCues[0].startMs)
         assertEquals(3000L, subCues[0].endMs)
     }
+
+    @Test
+    fun `PdPlayerController updates external decoder telemetry and emits DecoderInitialized event`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val controller = PdPlayerController(context)
+
+        controller.updateExternalVideoDecoderTelemetry("c2.qti.hevc.decoder", isHardware = true)
+        controller.updateExternalAudioDecoderTelemetry("c2.android.aac.decoder")
+        controller.updateExternalVideoFormatTelemetry(frameRate = 59.94f, videoBitrate = 4_500_000)
+
+        val tel = controller.decoderTelemetry.value
+        assertEquals("c2.qti.hevc.decoder", tel.videoDecoderName)
+        assertEquals(true, tel.isHardwareVideoDecoder)
+        assertEquals("c2.android.aac.decoder", tel.audioDecoderName)
+        assertEquals(59.94f, tel.frameRate, 0.01f)
+        assertEquals(4_500_000, tel.videoBitrate)
+
+        controller.resetDecoderTelemetrySwitching()
+        assertEquals("Switching...", controller.decoderTelemetry.value.videoDecoderName)
+        assertNull(controller.decoderTelemetry.value.isHardwareVideoDecoder)
+
+        controller.release()
+    }
 }

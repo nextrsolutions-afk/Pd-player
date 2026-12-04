@@ -9,6 +9,7 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
@@ -38,21 +39,31 @@ object PdVideoFrameAndAudioTools {
                 val values = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
                     put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/PD Player")
-                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/PD Player")
+                        put(MediaStore.Images.Media.IS_PENDING, 1)
+                    }
                 }
                 val outUri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                     ?: throw IllegalStateException("Unable to create screenshot entry")
 
-                context.contentResolver.openOutputStream(outUri)?.use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-                } ?: throw IllegalStateException("Unable to write screenshot")
+                try {
+                    context.contentResolver.openOutputStream(outUri)?.use { out ->
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    } ?: throw IllegalStateException("Unable to write screenshot")
 
-                values.clear()
-                values.put(MediaStore.Images.Media.IS_PENDING, 0)
-                context.contentResolver.update(outUri, values, null, null)
-                bitmap.recycle()
-                outUri
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        values.clear()
+                        values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                        context.contentResolver.update(outUri, values, null, null)
+                    }
+                    outUri
+                } catch (t: Throwable) {
+                    runCatching { context.contentResolver.delete(outUri, null, null) }
+                    throw t
+                } finally {
+                    bitmap.recycle()
+                }
             } finally {
                 runCatching { retriever.release() }
             }
@@ -134,22 +145,31 @@ object PdVideoFrameAndAudioTools {
                 val values = ContentValues().apply {
                     put(MediaStore.Audio.Media.DISPLAY_NAME, outName)
                     put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4")
-                    put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/PD Player")
                     put(MediaStore.Audio.Media.IS_MUSIC, 1)
-                    put(MediaStore.Audio.Media.IS_PENDING, 1)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/PD Player")
+                        put(MediaStore.Audio.Media.IS_PENDING, 1)
+                    }
                 }
                 val outUri = context.contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
                     ?: throw IllegalStateException("Unable to save extracted audio")
 
-                tempOut.inputStream().use { input ->
-                    context.contentResolver.openOutputStream(outUri)?.use { output ->
-                        input.copyTo(output, bufferSize = 64 * 1024)
+                try {
+                    tempOut.inputStream().use { input ->
+                        context.contentResolver.openOutputStream(outUri)?.use { output ->
+                            input.copyTo(output, bufferSize = 64 * 1024)
+                        } ?: throw IllegalStateException("Unable to write extracted audio")
                     }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        values.clear()
+                        values.put(MediaStore.Audio.Media.IS_PENDING, 0)
+                        context.contentResolver.update(outUri, values, null, null)
+                    }
+                    outUri
+                } catch (t: Throwable) {
+                    runCatching { context.contentResolver.delete(outUri, null, null) }
+                    throw t
                 }
-                values.clear()
-                values.put(MediaStore.Audio.Media.IS_PENDING, 0)
-                context.contentResolver.update(outUri, values, null, null)
-                outUri
             } finally {
                 runCatching { extractor.release() }
                 tempOut.delete()

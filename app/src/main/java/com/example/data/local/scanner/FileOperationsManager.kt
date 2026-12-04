@@ -75,20 +75,33 @@ class FileOperationsManager(
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, item.displayName)
                 put(MediaStore.MediaColumns.MIME_TYPE, item.mimeType.ifBlank { if (isAudio) "audio/*" else "video/*" })
-                put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
             }
             val destUri = context.contentResolver.insert(collection, values)
                 ?: throw IllegalStateException("Could not create destination MediaStore item")
-            context.contentResolver.openInputStream(item.uri)?.use { input ->
-                context.contentResolver.openOutputStream(destUri)?.use { output ->
-                    input.copyTo(output, bufferSize = 64 * 1024)
+            try {
+                val inputStream = context.contentResolver.openInputStream(item.uri)
+                    ?: throw IllegalStateException("Could not open source file")
+                inputStream.use { input ->
+                    val outputStream = context.contentResolver.openOutputStream(destUri)
+                        ?: throw IllegalStateException("Could not open destination output stream")
+                    outputStream.use { output ->
+                        input.copyTo(output, bufferSize = 64 * 1024)
+                    }
                 }
-            } ?: throw IllegalStateException("Could not open source file")
-            values.clear()
-            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-            context.contentResolver.update(destUri, values, null, null)
-            destUri
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    values.clear()
+                    values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    context.contentResolver.update(destUri, values, null, null)
+                }
+                destUri
+            } catch (t: Throwable) {
+                runCatching { context.contentResolver.delete(destUri, null, null) }
+                throw t
+            }
         }
     }
 
@@ -103,26 +116,33 @@ class FileOperationsManager(
                 runCatching {
                     val trashName = "trash_${UUID.randomUUID()}_${item.displayName}"
                     val destFile = File(trashDir, trashName)
-                    context.contentResolver.openInputStream(item.uri)?.use { input ->
-                        FileOutputStream(destFile).use { out ->
-                            input.copyTo(out, bufferSize = 64 * 1024)
+                    val srcStream = context.contentResolver.openInputStream(item.uri)
+                    if (srcStream == null) {
+                        destFile.delete()
+                    } else {
+                        srcStream.use { input ->
+                            FileOutputStream(destFile).use { out ->
+                                input.copyTo(out, bufferSize = 64 * 1024)
+                            }
                         }
-                    }
-                    if (destFile.exists() && destFile.length() > 0) {
-                        stagedTrashId = recentlyDeletedDao.insertDeleted(
-                            RecentlyDeletedEntity(
-                                originalDisplayName = item.displayName,
-                                mimeType = item.mimeType.ifBlank {
-                                    if (item.mediaType == MediaType.AUDIO) "audio/*" else "video/*"
-                                },
-                                trashFileName = trashName,
-                                mediaType = item.mediaType.name,
-                                durationMs = item.durationMs,
-                                sizeBytes = destFile.length(),
-                                deletedAt = System.currentTimeMillis(),
-                                originalUri = item.uri.toString()
+                        if (destFile.exists() && destFile.length() > 0) {
+                            stagedTrashId = recentlyDeletedDao.insertDeleted(
+                                RecentlyDeletedEntity(
+                                    originalDisplayName = item.displayName,
+                                    mimeType = item.mimeType.ifBlank {
+                                        if (item.mediaType == MediaType.AUDIO) "audio/*" else "video/*"
+                                    },
+                                    trashFileName = trashName,
+                                    mediaType = item.mediaType.name,
+                                    durationMs = item.durationMs,
+                                    sizeBytes = destFile.length(),
+                                    deletedAt = System.currentTimeMillis(),
+                                    originalUri = item.uri.toString()
+                                )
                             )
-                        )
+                        } else {
+                            destFile.delete()
+                        }
                     }
                 }
             }
@@ -232,23 +252,34 @@ class FileOperationsManager(
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, entry.originalDisplayName)
                 put(MediaStore.MediaColumns.MIME_TYPE, entry.mimeType)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
             }
             val destUri = context.contentResolver.insert(collection, values)
                 ?: throw IllegalStateException("Failed to restore to MediaStore")
-            file.inputStream().use { input ->
-                context.contentResolver.openOutputStream(destUri)?.use { output ->
-                    input.copyTo(output, bufferSize = 64 * 1024)
+            try {
+                file.inputStream().use { input ->
+                    val output = context.contentResolver.openOutputStream(destUri)
+                        ?: throw IllegalStateException("Failed to open destination stream during restore")
+                    output.use { out ->
+                        input.copyTo(out, bufferSize = 64 * 1024)
+                    }
                 }
-            }
-            values.clear()
-            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-            context.contentResolver.update(destUri, values, null, null)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    values.clear()
+                    values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    context.contentResolver.update(destUri, values, null, null)
+                }
 
-            file.delete()
-            recentlyDeletedDao.deleteEntry(trashId)
-            destUri
+                file.delete()
+                recentlyDeletedDao.deleteEntry(trashId)
+                destUri
+            } catch (t: Throwable) {
+                runCatching { context.contentResolver.delete(destUri, null, null) }
+                throw t
+            }
         }
     }
 
