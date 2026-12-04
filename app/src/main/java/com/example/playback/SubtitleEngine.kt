@@ -33,20 +33,21 @@ object SubtitleConverter {
         "GBK"
     )
 
-    val SUPPORTED_EXTENSIONS = setOf("srt", "vtt", "ass", "ssa", "smi", "mpl", "sub", "idx", "txt")
+    val SUPPORTED_EXTENSIONS = setOf("srt", "vtt", "ass", "ssa", "smi", "mpl", "sub", "txt")
 
     fun detectFormat(fileName: String): String =
         fileName.substringAfterLast('.', "").lowercase()
 
     fun parseToCues(rawContent: String, ext: String): List<SubtitleCueItem> {
+        val cleanRaw = rawContent.removePrefix("\uFEFF")
         return when (ext.lowercase()) {
-            "srt" -> parseSrt(rawContent)
-            "vtt" -> parseVtt(rawContent)
-            "ass", "ssa" -> parseAss(rawContent)
-            "smi" -> parseSmi(rawContent)
-            "mpl" -> parseMpl(rawContent)
-            "sub" -> parseSub(rawContent)
-            "txt" -> parseTxt(rawContent)
+            "srt" -> parseSrt(cleanRaw)
+            "vtt" -> parseVtt(cleanRaw)
+            "ass", "ssa" -> parseAss(cleanRaw)
+            "smi" -> parseSmi(cleanRaw)
+            "mpl" -> parseMpl(cleanRaw)
+            "sub" -> parseSub(cleanRaw)
+            "txt" -> parseTxt(cleanRaw)
             else -> emptyList()
         }
     }
@@ -71,7 +72,9 @@ object SubtitleConverter {
     }
 
     fun parseSrt(raw: String): List<SubtitleCueItem> {
-        val blocks = raw.replace("\r\n", "\n").replace("\r", "\n")
+        val blocks = raw.removePrefix("\uFEFF")
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
             .trim()
             .split(Regex("\n{2,}"))
         val cues = mutableListOf<SubtitleCueItem>()
@@ -90,7 +93,10 @@ object SubtitleConverter {
     }
 
     fun parseVtt(raw: String): List<SubtitleCueItem> {
-        val cleaned = raw.replace("\r\n", "\n").replace("\r", "\n")
+        val cleaned = raw.removePrefix("\uFEFF")
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
+            .trim()
             .removePrefix("WEBVTT")
         val blocks = cleaned.trim().split(Regex("\n{2,}"))
         val cues = mutableListOf<SubtitleCueItem>()
@@ -110,7 +116,7 @@ object SubtitleConverter {
 
     fun parseAss(raw: String): List<SubtitleCueItem> {
         val cues = mutableListOf<SubtitleCueItem>()
-        raw.replace("\r\n", "\n").lines().forEach { line ->
+        raw.removePrefix("\uFEFF").replace("\r\n", "\n").lines().forEach { line ->
             if (line.startsWith("Dialogue:", ignoreCase = true)) {
                 val payload = line.substringAfter(":").trim()
                 val parts = payload.split(",", limit = 10)
@@ -121,6 +127,7 @@ object SubtitleConverter {
                         .replace(Regex("""\{[^}]*\}"""), "")
                         .replace("\\N", "\n")
                         .replace("\\n", "\n")
+                        .replace("\\h", " ")
                         .trim()
                     if (text.isNotBlank()) cues.add(SubtitleCueItem(start, end, text))
                 }
@@ -171,7 +178,7 @@ object SubtitleConverter {
         // MicroDVD format: {startFrame}{endFrame}Text with | line breaks
         val microDvdRegex = Regex("""^\{(\d+)\}\{(\d+)\}(.+)$""")
         val cues = mutableListOf<SubtitleCueItem>()
-        val lines = raw.replace("\r\n", "\n").lines()
+        val lines = raw.removePrefix("\uFEFF").replace("\r\n", "\n").replace("\r", "\n").lines()
         for (line in lines) {
             val match = microDvdRegex.find(line.trim()) ?: continue
             val startFrame = match.groupValues[1].toLongOrNull() ?: continue
@@ -186,17 +193,23 @@ object SubtitleConverter {
         }
         if (cues.isNotEmpty()) return cues
 
-        // SubViewer format fallback: HH:MM:SS.cc,HH:MM:SS.cc
-        val svTimeRegex = Regex("""^(\d{2}:\d{2}:\d{2}\.\d{2}),(\d{2}:\d{2}:\d{2}\.\d{2})$""")
+        // SubViewer format fallback: HH:MM:SS.cc,HH:MM:SS.cc with multi-line text up to blank line
+        val svTimeRegex = Regex("""^(\d{1,2}:\d{2}:\d{2}\.\d{1,2}),(\d{1,2}:\d{2}:\d{2}\.\d{1,2})$""")
         var i = 0
         while (i < lines.size) {
             val match = svTimeRegex.find(lines[i].trim())
-            if (match != null && i + 1 < lines.size) {
-                val start = parseTimestampMs(match.groupValues[1] + "0")
-                val end = parseTimestampMs(match.groupValues[2] + "0")
-                val text = lines[i + 1].replace("[br]", "\n").trim()
-                if (text.isNotBlank()) cues.add(SubtitleCueItem(start, end, text))
-                i += 2
+            if (match != null) {
+                val start = parseTimestampMs(match.groupValues[1])
+                val end = parseTimestampMs(match.groupValues[2])
+                val textLines = mutableListOf<String>()
+                var j = i + 1
+                while (j < lines.size && lines[j].isNotBlank() && !svTimeRegex.matches(lines[j].trim())) {
+                    textLines.add(lines[j].replace("[br]", "\n", ignoreCase = true).trim())
+                    j++
+                }
+                val text = textLines.joinToString("\n").trim()
+                if (text.isNotBlank()) cues.add(SubtitleCueItem(start, maxOf(end, start + 300L), text))
+                i = j
             } else {
                 i++
             }
@@ -205,10 +218,11 @@ object SubtitleConverter {
     }
 
     fun parseTxt(raw: String): List<SubtitleCueItem> {
+        val clean = raw.removePrefix("\uFEFF").replace("\r\n", "\n").replace("\r", "\n")
         // TMPlayer format: HH:MM:SS:Text or [HH:MM:SS]Text
         val tmRegex = Regex("""^\[?(\d{1,2}:\d{2}:\d{2})\]?[:\s]+(.+)$""")
         val timed = mutableListOf<Pair<Long, String>>()
-        raw.replace("\r\n", "\n").lines().forEach { line ->
+        clean.lines().forEach { line ->
             val match = tmRegex.find(line.trim()) ?: return@forEach
             val startMs = parseTimestampMs(match.groupValues[1] + ".000")
             val text = match.groupValues[2].replace("|", "\n").trim()
@@ -220,7 +234,10 @@ object SubtitleConverter {
                 SubtitleCueItem(start, minOf(nextStart, start + 5000L).coerceAtLeast(start + 400L), text)
             }
         }
-        return emptyList()
+        // Fallback for MicroDVD ({frame}{frame}) or MPL2 ([deci][deci]) stored with .txt extension
+        val microOrSub = parseSub(clean)
+        if (microOrSub.isNotEmpty()) return microOrSub
+        return parseMpl(clean)
     }
 
     private fun parseTimestampMs(ts: String): Long {
@@ -283,8 +300,7 @@ class SubtitleEngine(private val context: Context) {
         val match = candidates.firstOrNull { file ->
             file.isFile &&
                 file.nameWithoutExtension.equals(baseName, ignoreCase = true) &&
-                SubtitleConverter.detectFormat(file.name) in SubtitleConverter.SUPPORTED_EXTENSIONS &&
-                SubtitleConverter.detectFormat(file.name) != "idx"
+                SubtitleConverter.detectFormat(file.name) in SubtitleConverter.SUPPORTED_EXTENSIONS
         }
         return match?.let { Uri.fromFile(it) }
     }
@@ -302,6 +318,9 @@ class SubtitleEngine(private val context: Context) {
                 "VobSub .idx files reference binary DVD bitmap .sub streams; please select a text subtitle (.srt, .ass, .ssa, .vtt, .smi, .mpl, text .sub, or .txt)."
             )
         }
+        if (ext !in SubtitleConverter.SUPPORTED_EXTENSIONS) {
+            throw IllegalArgumentException("Unsupported subtitle format: .$ext")
+        }
 
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw IllegalStateException("Cannot open subtitle file")
@@ -318,6 +337,10 @@ class SubtitleEngine(private val context: Context) {
 
         val charset = runCatching { Charset.forName(encodingCharset) }.getOrDefault(Charsets.UTF_8)
         val rawText = String(bytes, charset).removePrefix("\uFEFF")
+        val parsedCues = SubtitleConverter.parseToCues(rawText, ext)
+        if (parsedCues.isEmpty()) {
+            throw IllegalArgumentException("No valid timed cues found in $fileName")
+        }
 
         val cacheDir = File(context.cacheDir, "subtitles").apply { if (!exists()) mkdirs() }
 
@@ -343,7 +366,7 @@ class SubtitleEngine(private val context: Context) {
         }
 
         // Convert / transcode / time-shift into clean UTF-8 WebVTT in cacheDir
-        val vttText = SubtitleConverter.convertToWebVtt(rawText, ext, delayMs)
+        val vttText = SubtitleConverter.cuesToWebVtt(parsedCues, delayMs)
         val outFile = File(cacheDir, "sub_${System.currentTimeMillis()}.vtt")
         outFile.writeText(vttText, Charsets.UTF_8)
 

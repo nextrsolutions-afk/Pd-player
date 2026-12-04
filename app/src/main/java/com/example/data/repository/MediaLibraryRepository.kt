@@ -151,6 +151,9 @@ class MediaLibraryRepository(
     suspend fun deleteOrTrash(item: MediaItemModel, keepRecoveryCopy: Boolean = true): DeleteOutcome =
         fileOps.moveToTrashOrDelete(item, keepRecoveryCopy)
 
+    suspend fun deleteMultipleWithoutTrash(items: List<MediaItemModel>): DeleteOutcome =
+        fileOps.deleteMultipleWithoutTrash(items)
+
     suspend fun rollbackStagedTrash(trashId: Long) = fileOps.rollbackStagedTrash(trashId)
     suspend fun restoreFromTrash(trashId: Long) = fileOps.restoreFromTrash(trashId)
     suspend fun deleteTrashPermanently(trashId: Long) = fileOps.permanentlyDeleteTrashItem(trashId)

@@ -105,6 +105,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.foundation.Canvas
+import androidx.compose.material.icons.filled.ChildCare
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -186,7 +190,8 @@ fun VideoPlayerScreen(
     onOpenEqualizer: () -> Unit,
     onInspectVideo: (MediaItemModel) -> Unit,
     onSharePosition: (MediaItemModel, Long) -> Unit,
-    onVerifyPin: suspend (String) -> Boolean
+    onVerifyPin: suspend (String) -> Boolean,
+    onRetry: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findComponentActivity() }
@@ -194,10 +199,19 @@ fun VideoPlayerScreen(
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
 
-    var controlsVisible by remember { mutableStateOf(true) }
-    var isLocked by remember { mutableStateOf(false) }
+    var isLocked by remember(preferences.gestures.kidsLockEnabled) {
+        mutableStateOf(preferences.gestures.kidsLockEnabled)
+    }
+    var controlsVisible by remember(preferences.gestures.kidsLockEnabled) {
+        mutableStateOf(!preferences.gestures.kidsLockEnabled)
+    }
+    var isKidsLockActive by remember(preferences.gestures.kidsLockEnabled) {
+        mutableStateOf(preferences.gestures.kidsLockEnabled)
+    }
     var showUnlockButtonBriefly by remember { mutableStateOf(false) }
     var showPinUnlockDialog by remember { mutableStateOf(false) }
+    var kidsCornerStep by remember { mutableStateOf(0) } // 0=TL, 1=TR, 2=BR, 3=BL
+    var kidsRipples by remember { mutableStateOf<List<Triple<Long, Offset, Color>>>(emptyList()) }
     var showTrackSheet by remember { mutableStateOf(false) }
     var showSubtitleSheet by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
@@ -208,9 +222,11 @@ fun VideoPlayerScreen(
 
     // Gesture HUD overlays
     var hudText by remember { mutableStateOf<String?>(null) }
-    var brightnessLevel by remember {
-        val current = activity?.window?.attributes?.screenBrightness ?: -1f
-        mutableFloatStateOf(if (current in 0f..1f) current else 0.5f)
+    val initialWindowBrightness = remember(activity) {
+        activity?.window?.attributes?.screenBrightness ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+    }
+    var brightnessLevel by remember(activity) {
+        mutableFloatStateOf(if (initialWindowBrightness in 0f..1f) initialWindowBrightness else 0.5f)
     }
     val maxVolume = remember(audioManager) { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     var volumeLevel by remember(audioManager) {
@@ -222,7 +238,7 @@ fun VideoPlayerScreen(
     var isBrightnessHud by remember { mutableStateOf(false) }
     var isVolumeHud by remember { mutableStateOf(false) }
 
-    // Keep Screen On & Auto-Rotation
+    // Keep Screen On, Auto-Rotation & Restore original window brightness on exit
     DisposableEffect(activity, preferences.keepScreenOn, preferences.autoRotateEnabled) {
         if (preferences.keepScreenOn) {
             activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -232,6 +248,11 @@ fun VideoPlayerScreen(
         }
         onDispose {
             activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            activity?.window?.let { win ->
+                val lp = win.attributes
+                lp.screenBrightness = initialWindowBrightness
+                win.attributes = lp
+            }
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
@@ -259,6 +280,21 @@ fun VideoPlayerScreen(
         if (showUnlockButtonBriefly) {
             delay(3000L)
             showUnlockButtonBriefly = false
+        }
+    }
+
+    // Auto-fade Kids Lock touch ripples and timeout corner unlock sequence
+    LaunchedEffect(kidsRipples.size) {
+        if (kidsRipples.isNotEmpty()) {
+            delay(750L)
+            val cutoff = System.currentTimeMillis() - 700L
+            kidsRipples = kidsRipples.filter { it.first > cutoff }
+        }
+    }
+    LaunchedEffect(kidsCornerStep) {
+        if (kidsCornerStep > 0) {
+            delay(4500L)
+            kidsCornerStep = 0
         }
     }
 
@@ -295,7 +331,11 @@ fun VideoPlayerScreen(
 
     BackHandler(enabled = !isInPipMode) {
         if (isLocked) {
-            showUnlockButtonBriefly = true
+            if (isKidsLockActive) {
+                kidsRipples = (kidsRipples.takeLast(8) + Triple(System.currentTimeMillis(), Offset(240f, 240f), Color(0xFF00E5FF)))
+            } else {
+                showUnlockButtonBriefly = true
+            }
         } else {
             onBack()
         }
@@ -341,6 +381,7 @@ fun VideoPlayerScreen(
         builder.setActions(listOf(playPauseAction, nextAction))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setAutoEnterEnabled(playbackState.isPlaying && !isLocked)
+            builder.setSeamlessResizeEnabled(true)
         }
         return builder.build()
     }
@@ -349,6 +390,35 @@ fun VideoPlayerScreen(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             buildPipParams()?.let { params ->
                 runCatching { activity?.enterPictureInPictureMode(params) }
+            }
+        }
+    }
+
+    var pipSourceRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        LaunchedEffect(
+            playbackState.isPlaying,
+            isLocked,
+            playbackState.videoWidth,
+            playbackState.videoHeight,
+            pipSourceRect
+        ) {
+            buildPipParams(pipSourceRect)?.let { params ->
+                runCatching { activity?.setPictureInPictureParams(params) }
+            }
+        }
+        DisposableEffect(activity) {
+            onDispose {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    runCatching {
+                        activity?.setPictureInPictureParams(
+                            PictureInPictureParams.Builder()
+                                .setAutoEnterEnabled(false)
+                                .build()
+                        )
+                    }
+                }
             }
         }
     }
@@ -365,11 +435,13 @@ fun VideoPlayerScreen(
     val pipModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         Modifier.onGloballyPositioned { coords ->
             val rect = coords.boundsInWindow().toAndroidRectF().toRect()
-            buildPipParams(rect)?.let { params ->
-                runCatching { activity?.setPictureInPictureParams(params) }
+            if (pipSourceRect != rect) {
+                pipSourceRect = rect
             }
         }
     } else Modifier
+
+    val edgeMarginPx = with(LocalDensity.current) { 24.dp.toPx() }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -434,12 +506,53 @@ fun VideoPlayerScreen(
                             }
                         }
                     }
-                    // Tap / Double Tap / Long Press
-                    .pointerInput(isLocked, preferences.gestures) {
+                    // Tap / Double Tap / Long Press / Kids Lock Ripples & 4-Corner Unlock
+                    .pointerInput(isLocked, isKidsLockActive, preferences.gestures) {
+                        val rippleColors = listOf(
+                            Color(0xFF00E5FF),
+                            Color(0xFFFFB300),
+                            Color(0xFFFF4081),
+                            Color(0xFF69F0AE),
+                            Color(0xFF7C4DFF)
+                        )
                         detectTapGestures(
-                            onTap = {
+                            onTap = { tapOffset ->
                                 if (isLocked) {
-                                    showUnlockButtonBriefly = !showUnlockButtonBriefly
+                                    if (isKidsLockActive) {
+                                        val now = System.currentTimeMillis()
+                                        val color = rippleColors[(kidsRipples.size) % rippleColors.size]
+                                        kidsRipples = (kidsRipples.takeLast(8) + Triple(now, tapOffset, color))
+
+                                        val inLeft = tapOffset.x < boxWidthPx * 0.25f
+                                        val inRight = tapOffset.x > boxWidthPx * 0.75f
+                                        val inTop = tapOffset.y < boxHeightPx * 0.25f
+                                        val inBottom = tapOffset.y > boxHeightPx * 0.75f
+
+                                        val matchedCorner = when (kidsCornerStep) {
+                                            0 -> inLeft && inTop
+                                            1 -> inRight && inTop
+                                            2 -> inRight && inBottom
+                                            3 -> inLeft && inBottom
+                                            else -> false
+                                        }
+                                        if (matchedCorner) {
+                                            if (kidsCornerStep == 3) {
+                                                kidsCornerStep = 0
+                                                if (preferences.privacy.playbackPinLockEnabled && preferences.privacy.hasPinConfigured) {
+                                                    showPinUnlockDialog = true
+                                                } else {
+                                                    isLocked = false
+                                                    controlsVisible = true
+                                                }
+                                            } else {
+                                                kidsCornerStep++
+                                            }
+                                        } else {
+                                            kidsCornerStep = if (inLeft && inTop) 1 else 0
+                                        }
+                                    } else {
+                                        showUnlockButtonBriefly = !showUnlockButtonBriefly
+                                    }
                                 } else {
                                     controlsVisible = !controlsVisible
                                 }
@@ -481,10 +594,11 @@ fun VideoPlayerScreen(
                             }
                         )
                     }
-                    // Brightness / Volume / Horizontal Seek / Subtitle Swipe
-                    .pointerInput(isLocked, preferences.gestures, playbackState.positionMs, playbackState.durationMs) {
+                    // Brightness / Volume / Horizontal Seek / Subtitle Swipe (with 24dp system edge exclusion)
+                    .pointerInput(isLocked, preferences.gestures, playbackState.positionMs, playbackState.durationMs, edgeMarginPx) {
                         if (isLocked) return@pointerInput
                         var dragMode = 0 // 0=none, 1=hseek, 2=brightness, 3=volume, 4=subtitle
+                        var ignoreEdgeDrag = false
                         var dragStartX = 0f
                         var dragStartY = 0f
                         var initialPos = 0L
@@ -492,6 +606,10 @@ fun VideoPlayerScreen(
                         detectDragGestures(
                             onDragStart = { start ->
                                 dragMode = 0
+                                ignoreEdgeDrag = start.x < edgeMarginPx ||
+                                    start.x > (boxWidthPx - edgeMarginPx) ||
+                                    start.y < edgeMarginPx ||
+                                    start.y > (boxHeightPx - edgeMarginPx)
                                 dragStartX = start.x
                                 dragStartY = start.y
                                 initialPos = playbackState.positionMs
@@ -506,6 +624,7 @@ fun VideoPlayerScreen(
                                 isBrightnessHud = false
                                 isVolumeHud = false
                                 dragMode = 0
+                                ignoreEdgeDrag = false
                             },
                             onDragCancel = {
                                 seekPreviewMs = null
@@ -515,6 +634,7 @@ fun VideoPlayerScreen(
                                 dragMode = 0
                             },
                             onDrag = { change, dragAmount ->
+                                if (ignoreEdgeDrag) return@detectDragGestures
                                 val sensitivity = preferences.gestures.gestureSensitivity
                                 if (dragMode == 0) {
                                     if (kotlin.math.abs(dragAmount.x) > kotlin.math.abs(dragAmount.y)) {
@@ -632,6 +752,11 @@ fun VideoPlayerScreen(
                     Text(err, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = onRetry) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Retry")
+                        }
                         TextButton(onClick = { onSelectDecoder(DecoderMode.SOFTWARE) }) { Text("Try SW Decoder") }
                         Button(onClick = onBack) { Text("Close") }
                     }
@@ -670,8 +795,48 @@ fun VideoPlayerScreen(
             }
         }
 
-        // Kids Lock / Playback Lock Overlay
-        if (!isInPipMode && isLocked && showUnlockButtonBriefly) {
+        // Kids Lock Touch Ripples & 4-Corner / Long-Press Unlock Overlay
+        if (!isInPipMode && isLocked && isKidsLockActive) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                kidsRipples.forEach { (_, center, color) ->
+                    drawCircle(color = color.copy(alpha = 0.36f), radius = 64.dp.toPx(), center = center)
+                    drawCircle(color = color.copy(alpha = 0.7f), radius = 26.dp.toPx(), center = center)
+                }
+            }
+            Surface(
+                color = Color.Black.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 20.dp)
+                    .pointerInput(preferences.privacy) {
+                        detectTapGestures(
+                            onLongPress = {
+                                if (preferences.privacy.playbackPinLockEnabled && preferences.privacy.hasPinConfigured) {
+                                    showPinUnlockDialog = true
+                                } else {
+                                    isLocked = false
+                                    controlsVisible = true
+                                }
+                            }
+                        )
+                    }
+                    .testTag("kids_lock_badge")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.ChildCare, contentDescription = "Kids Lock active", tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    val hint = if (kidsCornerStep > 0) "Corner $kidsCornerStep/4" else "Kids Lock • Tap corners or hold"
+                    Text(hint, color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+
+        // Standard Playback Lock Overlay
+        if (!isInPipMode && isLocked && !isKidsLockActive && showUnlockButtonBriefly) {
             Surface(
                 color = Color.Black.copy(alpha = 0.8f),
                 shape = CircleShape,
@@ -845,8 +1010,11 @@ fun VideoPlayerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        IconButton(onClick = { isLocked = true; controlsVisible = false; showUnlockButtonBriefly = true }, modifier = Modifier.testTag("player_lock_button")) {
+                        IconButton(onClick = { isKidsLockActive = false; isLocked = true; controlsVisible = false; showUnlockButtonBriefly = true }, modifier = Modifier.testTag("player_lock_button")) {
                             Icon(Icons.Default.LockOpen, contentDescription = "Lock controls", tint = Color.White)
+                        }
+                        IconButton(onClick = { isKidsLockActive = true; kidsCornerStep = 0; isLocked = true; controlsVisible = false }, modifier = Modifier.testTag("player_kids_lock_button")) {
+                            Icon(Icons.Default.ChildCare, contentDescription = "Kids Lock", tint = MaterialTheme.colorScheme.secondary)
                         }
                         IconButton(onClick = onPrevious) {
                             Icon(Icons.Default.SkipPrevious, contentDescription = "Previous", tint = Color.White)

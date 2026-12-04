@@ -199,6 +199,9 @@ fun SettingsScreen(
                 SettingToggle("Subtitle Vertical Drag", g.subtitleSwipeEnabled) {
                     onUpdateGestures(g.copy(subtitleSwipeEnabled = it))
                 }
+                SettingToggle("Kids Lock Mode (Playful Ripples & 4-Corner Unlock)", g.kidsLockEnabled) {
+                    onUpdateGestures(g.copy(kidsLockEnabled = it))
+                }
             }
         }
 

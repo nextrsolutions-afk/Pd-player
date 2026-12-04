@@ -63,6 +63,7 @@ class PreferencesRepository(private val context: Context) {
         val GESTURE_SENSITIVITY = floatPreferencesKey("gesture_sensitivity")
         val GESTURE_DT_SECONDS = intPreferencesKey("gesture_dt_seconds")
         val GESTURE_LP_MULT = floatPreferencesKey("gesture_lp_mult")
+        val KIDS_LOCK_ENABLED = booleanPreferencesKey("kids_lock_enabled")
 
         val SUB_FONT_SIZE = floatPreferencesKey("sub_font_size")
         val SUB_TEXT_COLOR = intPreferencesKey("sub_text_color")
@@ -131,7 +132,8 @@ class PreferencesRepository(private val context: Context) {
                 subtitleSwipeEnabled = prefs[Keys.GESTURE_SUB_SWIPE] ?: true,
                 gestureSensitivity = prefs[Keys.GESTURE_SENSITIVITY] ?: 1.0f,
                 doubleTapSeekSeconds = prefs[Keys.GESTURE_DT_SECONDS] ?: 10,
-                longPressSpeedMultiplier = prefs[Keys.GESTURE_LP_MULT] ?: 2.0f
+                longPressSpeedMultiplier = prefs[Keys.GESTURE_LP_MULT] ?: 2.0f,
+                kidsLockEnabled = prefs[Keys.KIDS_LOCK_ENABLED] ?: false
             ),
             subtitles = SubtitleStyleConfig(
                 fontSizeSp = prefs[Keys.SUB_FONT_SIZE] ?: 18f,
@@ -230,6 +232,7 @@ class PreferencesRepository(private val context: Context) {
             p[Keys.GESTURE_SENSITIVITY] = config.gestureSensitivity
             p[Keys.GESTURE_DT_SECONDS] = config.doubleTapSeekSeconds
             p[Keys.GESTURE_LP_MULT] = config.longPressSpeedMultiplier
+            p[Keys.KIDS_LOCK_ENABLED] = config.kidsLockEnabled
         }
     }
 

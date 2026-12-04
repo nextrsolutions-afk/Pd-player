@@ -1,7 +1,12 @@
 package com.example
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import androidx.media3.exoplayer.ExoPlayer
+import coil.ImageLoader
+import coil.decode.VideoFrameDecoder
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import com.example.data.local.db.PdPlayerDatabase
 import com.example.data.local.preferences.PreferencesRepository
 import com.example.data.local.scanner.FileOperationsManager
@@ -56,6 +61,26 @@ class AppContainer(application: Application) {
     val audioEffectController = AndroidAudioEffectController()
     val wifiTransferServer = WifiTransferServer(application)
 
+    val imageLoader: ImageLoader by lazy {
+        ImageLoader.Builder(application)
+            .components {
+                add(VideoFrameDecoder.Factory())
+            }
+            .memoryCache {
+                MemoryCache.Builder(application)
+                    .maxSizePercent(0.15)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(application.cacheDir.resolve("coil_media_thumbs"))
+                    .maxSizeBytes(64L * 1024L * 1024L)
+                    .build()
+            }
+            .crossfade(true)
+            .build()
+    }
+
     @Volatile
     var activeDecoderMode: DecoderMode = DecoderMode.AUTO
 
@@ -82,6 +107,13 @@ class AppContainer(application: Application) {
         )
     }
 
+    fun resetVideoDecoderTelemetrySwitching() {
+        _decoderTelemetry.value = _decoderTelemetry.value.copy(
+            videoDecoderName = "Switching...",
+            isHardwareVideoDecoder = null
+        )
+    }
+
     fun updateAudioDecoderTelemetry(decoderName: String) {
         _decoderTelemetry.value = _decoderTelemetry.value.copy(audioDecoderName = decoderName)
     }
@@ -101,5 +133,12 @@ class PdPlayerApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (::container.isInitialized && level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            container.imageLoader.memoryCache?.clear()
+        }
     }
 }

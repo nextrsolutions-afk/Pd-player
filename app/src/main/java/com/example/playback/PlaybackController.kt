@@ -382,9 +382,22 @@ class PlaybackController(
     fun stepFrame(forward: Boolean) {
         withController { p ->
             if (p.isPlaying) p.pause()
-            val frameStepMs = 33L // ~30fps frame step
-            val target = if (forward) p.currentPosition + frameStepMs else (p.currentPosition - frameStepMs).coerceAtLeast(0L)
+            val frameStepMs = computeFrameStepMs(container.decoderTelemetry.value.frameRate)
+            val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+            val target = if (forward) {
+                (p.currentPosition + frameStepMs).coerceAtMost(dur)
+            } else {
+                (p.currentPosition - frameStepMs).coerceAtLeast(0L)
+            }
             p.seekTo(target)
+        }
+    }
+
+    internal fun computeFrameStepMs(fps: Float): Long {
+        return if (fps in 1f..240f) {
+            kotlin.math.round(1000f / fps).toLong().coerceIn(8L, 100L)
+        } else {
+            33L
         }
     }
 
@@ -459,7 +472,8 @@ class PlaybackController(
 
     fun setDecoderMode(mode: DecoderMode) {
         container.activeDecoderMode = mode
-        _uiState.update { it.copy(decoderMode = mode) }
+        container.resetVideoDecoderTelemetrySwitching()
+        _uiState.update { it.copy(decoderMode = mode, errorMessage = null) }
         persistCurrentVideoSettings()
         withController { p ->
             val pos = p.currentPosition
@@ -468,6 +482,16 @@ class PlaybackController(
             p.prepare()
             p.seekTo(pos)
             p.playWhenReady = wasPlaying
+        }
+    }
+
+    fun retryCurrentMedia() {
+        _uiState.update { it.copy(errorMessage = null) }
+        withController { p ->
+            val pos = p.currentPosition.coerceAtLeast(0L)
+            p.prepare()
+            if (pos > 0L) p.seekTo(pos)
+            p.play()
         }
     }
 
@@ -619,5 +643,17 @@ class PlaybackController(
 
     fun clearError() {
         _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    fun release() {
+        positionTickerJob?.cancel()
+        positionTickerJob = null
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        pendingAction = null
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
+        mediaController = null
+        _activePlayerFlow.value = null
     }
 }

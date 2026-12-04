@@ -129,8 +129,14 @@ interface PrivateMediaDao {
     @Query("SELECT * FROM private_media WHERE id = :id LIMIT 1")
     suspend fun getPrivateMediaById(id: Long): PrivateMediaEntity?
 
+    @Query("SELECT * FROM private_media WHERE encryptionScheme = 'AES_CTR_V1'")
+    suspend fun getLegacyCtrMedia(): List<PrivateMediaEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPrivateMedia(item: PrivateMediaEntity): Long
+
+    @androidx.room.Update
+    suspend fun updatePrivateMedia(item: PrivateMediaEntity)
 
     @Query("DELETE FROM private_media WHERE id = :id")
     suspend fun deletePrivateMedia(id: Long)

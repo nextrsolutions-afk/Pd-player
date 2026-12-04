@@ -96,6 +96,13 @@ class PdPlayerViewModel(application: Application) : AndroidViewModel(application
                 _libraryState.update { it.copy(folders = folders) }
             }
         }
+        viewModelScope.launch {
+            isVaultUnlocked.collect { unlocked ->
+                if (unlocked) {
+                    vaultManager.migrateLegacyCtrFiles()
+                }
+            }
+        }
     }
 
     val filteredVideos: StateFlow<List<MediaItemModel>> = combine(_libraryState, preferences) { lib, prefs ->
@@ -387,6 +394,7 @@ class PdPlayerViewModel(application: Application) : AndroidViewModel(application
 
     fun lockVault() = vaultManager.lockVault()
     fun onAppBackgrounded() = vaultManager.onAppBackgrounded()
+    fun suppressNextAppLockOnce() = vaultManager.suppressNextAppLockOnce()
     fun checkAppLockOnForeground() {
         val p = preferences.value.privacy
         vaultManager.checkAppLockOnForeground(p.appLockEnabled, p.hasPinConfigured, p.appLockTimeoutSeconds)
@@ -409,12 +417,23 @@ class PdPlayerViewModel(application: Application) : AndroidViewModel(application
         val all = _libraryState.value.videos + _libraryState.value.audios + _libraryState.value.safItems
         val matches = all.filter { it.uri.toString() in selected }
         viewModelScope.launch {
-            var count = 0
+            val encryptedItems = mutableListOf<MediaItemModel>()
             matches.forEach { item ->
-                if (vaultManager.moveToVault(item).isSuccess) count++
+                if (vaultManager.moveToVault(item).isSuccess) {
+                    encryptedItems.add(item)
+                }
             }
             clearSelection()
-            showMessage("Encrypted $count files into Private Vault")
+            if (encryptedItems.isNotEmpty()) {
+                when (val outcome = repo.deleteMultipleWithoutTrash(encryptedItems)) {
+                    is DeleteOutcome.Deleted -> refreshLibrary()
+                    is DeleteOutcome.RequiresSystemConfirmation -> {
+                        _libraryState.update { it.copy(pendingDeleteRequest = outcome.intentSender to null) }
+                    }
+                    is DeleteOutcome.Failed -> Unit
+                }
+            }
+            showMessage("Encrypted ${encryptedItems.size} files into Private Vault")
         }
     }
 

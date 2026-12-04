@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.db.NetworkStreamHistoryEntity
 import com.example.data.local.db.RecentlyDeletedEntity
+import com.example.network.NetworkStreamValidator
 import com.example.network.QrCodeGenerator
 import com.example.network.WifiTransferState
 import com.example.ui.components.FormatUtils
@@ -68,6 +69,7 @@ fun NetworkStreamScreen(
 ) {
     var urlText by remember { mutableStateOf("") }
     var titleText by remember { mutableStateOf("") }
+    var urlError by remember { mutableStateOf<String?>(null) }
     val qrBitmap = remember(wifiState.serverUrl) {
         wifiState.serverUrl?.let { QrCodeGenerator.generateQrBitmap(it, 420) }
     }
@@ -99,14 +101,21 @@ fun NetworkStreamScreen(
                             Text("Play Network Media URL", style = MaterialTheme.typography.titleMedium)
                         }
                         Text(
-                            "Supports HTTP, HTTPS, HLS (.m3u8), DASH (.mpd), RTSP, and local LAN streams.",
+                            "Supports HTTPS, HLS (.m3u8), DASH (.mpd), RTSP, and loopback HTTP (http://localhost). SMB, RTMP, UDP, and RTP require an HTTPS/RTSP bridge.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         OutlinedTextField(
                             value = urlText,
-                            onValueChange = { urlText = it },
-                            label = { Text("Stream URL (e.g. http://192.168.1.50:8080/video.mp4)") },
+                            onValueChange = {
+                                urlText = it
+                                urlError = null
+                            },
+                            label = { Text("Stream URL (e.g. https://example.com/stream.m3u8)") },
+                            isError = urlError != null,
+                            supportingText = urlError?.let { err ->
+                                { Text(err, color = MaterialTheme.colorScheme.error) }
+                            },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().testTag("stream_url_input")
                         )
@@ -118,7 +127,16 @@ fun NetworkStreamScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Button(
-                            onClick = { onPlayUrl(urlText, titleText) },
+                            onClick = {
+                                NetworkStreamValidator.validateStreamUrl(urlText)
+                                    .onSuccess {
+                                        urlError = null
+                                        onPlayUrl(urlText.trim(), titleText)
+                                    }
+                                    .onFailure {
+                                        urlError = it.message ?: "Invalid stream URL"
+                                    }
+                            },
                             enabled = urlText.isNotBlank(),
                             modifier = Modifier.fillMaxWidth().testTag("stream_play_button")
                         ) {

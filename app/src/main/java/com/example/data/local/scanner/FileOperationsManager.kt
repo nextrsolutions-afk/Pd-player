@@ -163,6 +163,50 @@ class FileOperationsManager(
             }
         }
 
+    /**
+     * Permanently deletes a batch of original items (without staging Trash copies),
+     * combining any scoped-storage confirmations on Android 11+ into a single system prompt.
+     */
+    suspend fun deleteMultipleWithoutTrash(items: List<MediaItemModel>): DeleteOutcome =
+        withContext(Dispatchers.IO) {
+            if (items.isEmpty()) return@withContext DeleteOutcome.Deleted
+            val pendingConfirmUris = mutableListOf<Uri>()
+            var deletedAny = false
+
+            for (item in items) {
+                runCatching {
+                    if (DocumentsContract.isDocumentUri(context, item.uri)) {
+                        if (DocumentsContract.deleteDocument(context.contentResolver, item.uri)) {
+                            deletedAny = true
+                        }
+                    } else {
+                        val rows = context.contentResolver.delete(item.uri, null, null)
+                        if (rows > 0) {
+                            deletedAny = true
+                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            pendingConfirmUris.add(item.uri)
+                        }
+                    }
+                }.onFailure { err ->
+                    if (err is SecurityException && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        pendingConfirmUris.add(item.uri)
+                    }
+                }
+            }
+
+            if (pendingConfirmUris.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val pendingIntent = MediaStore.createDeleteRequest(
+                    context.contentResolver,
+                    pendingConfirmUris
+                )
+                DeleteOutcome.RequiresSystemConfirmation(pendingIntent.intentSender, null)
+            } else if (deletedAny) {
+                DeleteOutcome.Deleted
+            } else {
+                DeleteOutcome.Failed("Could not remove original media files")
+            }
+        }
+
     suspend fun rollbackStagedTrash(trashId: Long) = withContext(Dispatchers.IO) {
         val entry = recentlyDeletedDao.getById(trashId) ?: return@withContext
         File(trashDir, entry.trashFileName).delete()

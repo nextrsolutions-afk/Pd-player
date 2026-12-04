@@ -655,7 +655,10 @@ fun MusicScreen(
     onShuffleAll: () -> Unit,
     onOpenEqualizer: () -> Unit,
     onToggleSelect: (String) -> Unit,
+    onSelectAll: () -> Unit,
     onClearSelection: () -> Unit,
+    onMoveSelectedToVault: () -> Unit,
+    onAddSelectedToPlaylist: () -> Unit,
     onMoreClick: (MediaItemModel) -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -672,16 +675,31 @@ fun MusicScreen(
                 onValueChange = onSearchChange,
                 placeholder = { Text("Search music, artists, albums...") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchChange("") }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear search")
+                        }
+                    }
+                },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).testTag("music_search_input")
             )
             IconButton(onClick = onOpenEqualizer, modifier = Modifier.testTag("music_eq_button")) {
                 Icon(Icons.Default.Equalizer, contentDescription = "Audio Equalizer", tint = MaterialTheme.colorScheme.primary)
             }
         }
 
-        if (audios.isNotEmpty()) {
+        if (selectedUris.isNotEmpty()) {
+            SelectionActionBar(
+                count = selectedUris.size,
+                onSelectAll = onSelectAll,
+                onClear = onClearSelection,
+                onAddToPlaylist = onAddSelectedToPlaylist,
+                onMoveToVault = onMoveSelectedToVault
+            )
+        } else if (audios.isNotEmpty()) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -729,23 +747,46 @@ fun MusicScreen(
                         onSortChange = onSortChange,
                         onLayoutToggle = onLayoutToggle
                     )
-                    LazyColumn(
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 100.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(audios, key = { it.uri.toString() }) { item ->
-                            val uriStr = item.uri.toString()
-                            MediaListItemRow(
-                                item = item,
-                                imageLoader = imageLoader,
-                                isSelected = uriStr in selectedUris,
-                                isSelectionMode = selectedUris.isNotEmpty(),
-                                onClick = {
-                                    if (selectedUris.isNotEmpty()) onToggleSelect(uriStr) else onPlayAudio(item, audios)
-                                },
-                                onLongClick = { onToggleSelect(uriStr) },
-                                onMoreClick = { onMoreClick(item) }
-                            )
+                    if (preferences.viewLayoutMode == ViewLayoutMode.LIST) {
+                        LazyColumn(
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 100.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(audios, key = { it.uri.toString() }) { item ->
+                                val uriStr = item.uri.toString()
+                                MediaListItemRow(
+                                    item = item,
+                                    imageLoader = imageLoader,
+                                    isSelected = uriStr in selectedUris,
+                                    isSelectionMode = selectedUris.isNotEmpty(),
+                                    onClick = {
+                                        if (selectedUris.isNotEmpty()) onToggleSelect(uriStr) else onPlayAudio(item, audios)
+                                    },
+                                    onLongClick = { onToggleSelect(uriStr) },
+                                    onMoreClick = { onMoreClick(item) }
+                                )
+                            }
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 164.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 100.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(audios, key = { it.uri.toString() }) { item ->
+                                val uriStr = item.uri.toString()
+                                MediaGridCard(
+                                    item = item,
+                                    imageLoader = imageLoader,
+                                    isSelected = uriStr in selectedUris,
+                                    onClick = {
+                                        if (selectedUris.isNotEmpty()) onToggleSelect(uriStr) else onPlayAudio(item, audios)
+                                    },
+                                    onLongClick = { onToggleSelect(uriStr) },
+                                    onMoreClick = { onMoreClick(item) }
+                                )
+                            }
                         }
                     }
                 }
@@ -788,19 +829,28 @@ fun MusicScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(grouped, key = { it.key }) { (album, tracks) ->
+                            val firstTrack = tracks.firstOrNull()
                             Card(
                                 modifier = Modifier.fillMaxWidth().clickable {
-                                    tracks.firstOrNull()?.let { onPlayAudio(it, tracks) }
+                                    firstTrack?.let { onPlayAudio(it, tracks) }
                                 },
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                             ) {
                                 Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Image(
-                                        painter = painterResource(id = R.drawable.img_audio_vinyl_1796376693524),
-                                        contentDescription = album,
-                                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)),
-                                        contentScale = ContentScale.Crop
-                                    )
+                                    if (firstTrack != null) {
+                                        MediaThumbnail(
+                                            item = firstTrack,
+                                            imageLoader = imageLoader,
+                                            modifier = Modifier.size(48.dp)
+                                        )
+                                    } else {
+                                        Image(
+                                            painter = painterResource(id = R.drawable.img_audio_vinyl_1796376693524),
+                                            contentDescription = album,
+                                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    }
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(album, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)

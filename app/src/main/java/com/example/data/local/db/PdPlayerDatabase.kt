@@ -5,6 +5,9 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+
 @Database(
     entities = [
         PlaybackHistoryEntity::class,
@@ -17,7 +20,7 @@ import androidx.room.RoomDatabase
         CustomEqProfileEntity::class,
         NetworkStreamHistoryEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class PdPlayerDatabase : RoomDatabase() {
@@ -31,6 +34,17 @@ abstract class PdPlayerDatabase : RoomDatabase() {
     abstract fun networkStreamHistoryDao(): NetworkStreamHistoryDao
 
     companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE private_media ADD COLUMN encryptionScheme TEXT NOT NULL DEFAULT 'AES_CTR_V1'"
+                )
+                db.execSQL(
+                    "ALTER TABLE private_media ADD COLUMN chunkSizeBytes INTEGER NOT NULL DEFAULT 0"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: PdPlayerDatabase? = null
 
@@ -40,7 +54,10 @@ abstract class PdPlayerDatabase : RoomDatabase() {
                     context.applicationContext,
                     PdPlayerDatabase::class.java,
                     "pd_player_local.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

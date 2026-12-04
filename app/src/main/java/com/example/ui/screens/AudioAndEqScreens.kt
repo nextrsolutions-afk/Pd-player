@@ -72,6 +72,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.content.ContentUris
+import android.net.Uri
+import androidx.compose.ui.platform.LocalContext
+import coil.ImageLoader
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.example.DecoderTelemetry
 import com.example.R
 import com.example.data.local.db.CustomEqProfileEntity
 import com.example.domain.model.AudioFxConfig
@@ -81,11 +88,13 @@ import com.example.playback.AndroidAudioEffectController
 import com.example.playback.AudioEffectCapabilities
 import com.example.playback.PlaybackUiState
 import com.example.ui.components.FormatUtils
+import com.example.ui.components.rememberVideoImageLoader
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AudioPlayerScreen(
     playbackState: PlaybackUiState,
+    imageLoader: ImageLoader = rememberVideoImageLoader(),
     onBack: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSeekTo: (Long) -> Unit,
@@ -100,6 +109,7 @@ fun AudioPlayerScreen(
     onSwitchToVideo: () -> Unit,
     onOpenEqualizer: () -> Unit
 ) {
+    val context = LocalContext.current
     val item = playbackState.currentItem
     var showQueueSheet by remember { mutableStateOf(false) }
     var showSpeedSleep by remember { mutableStateOf(false) }
@@ -140,14 +150,36 @@ fun AudioPlayerScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceEvenly
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.img_audio_vinyl_1796376693524),
-                contentDescription = item?.title ?: "Audio cover",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(240.dp)
-                    .clip(RoundedCornerShape(28.dp))
-            )
+            val albumArtUri = remember(item?.albumId, item?.isPrivate) {
+                if (item != null && !item.isPrivate && item.albumId != null) {
+                    ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), item.albumId)
+                } else null
+            }
+            if (albumArtUri != null) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(albumArtUri)
+                        .size(512)
+                        .build(),
+                    imageLoader = imageLoader,
+                    placeholder = painterResource(id = R.drawable.img_audio_vinyl_1796376693524),
+                    error = painterResource(id = R.drawable.img_audio_vinyl_1796376693524),
+                    contentDescription = item?.title ?: "Audio cover",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(240.dp)
+                        .clip(RoundedCornerShape(28.dp))
+                )
+            } else {
+                Image(
+                    painter = painterResource(id = R.drawable.img_audio_vinyl_1796376693524),
+                    contentDescription = item?.title ?: "Audio cover",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(240.dp)
+                        .clip(RoundedCornerShape(28.dp))
+                )
+            }
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
@@ -308,6 +340,8 @@ fun EqualizerScreen(
     config: AudioFxConfig,
     capabilities: AudioEffectCapabilities,
     customProfiles: List<CustomEqProfileEntity>,
+    playbackState: PlaybackUiState? = null,
+    decoderTelemetry: DecoderTelemetry? = null,
     onBack: () -> Unit,
     onConfigChange: (AudioFxConfig) -> Unit,
     onSaveCustomProfile: (String) -> Unit,
@@ -343,6 +377,51 @@ fun EqualizerScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Active Stream & Channel Info Card
+            val activeAudioTrack = playbackState?.audioTracks?.firstOrNull { it.isSelected }
+                ?: playbackState?.audioTracks?.firstOrNull()
+            if (playbackState?.currentItem != null || decoderTelemetry != null) {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("Active Audio Stream", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        playbackState?.currentItem?.let { current ->
+                            Text(
+                                text = current.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        val chText = when (activeAudioTrack?.channelCount ?: 0) {
+                            1 -> "Mono (1 ch)"
+                            2 -> "Stereo (2 ch)"
+                            6 -> "5.1 Surround (6 ch)"
+                            8 -> "7.1 Surround (8 ch)"
+                            in 3..32 -> "${activeAudioTrack?.channelCount} ch"
+                            else -> "Unknown"
+                        }
+                        val srText = activeAudioTrack?.sampleRate?.takeIf { it > 0 }?.let { "$it Hz" } ?: "N/A"
+                        val brText = activeAudioTrack?.bitrate?.takeIf { it > 0 }?.let { "${it / 1000} kbps" } ?: "VBR/N/A"
+                        val codecText = activeAudioTrack?.codec ?: "Auto"
+                        Text(
+                            text = "$codecText • $chText • $srText • $brText",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        decoderTelemetry?.let { tel ->
+                            Text(
+                                text = "Decoder: ${tel.audioDecoderName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                    }
+                }
+            }
+
             // Device Capability Banner
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                 Column(modifier = Modifier.padding(14.dp)) {

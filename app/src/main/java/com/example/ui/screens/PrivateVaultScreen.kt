@@ -162,7 +162,7 @@ fun PrivateVaultScreen(
                     Text("Encrypted Vault Is Empty", style = MaterialTheme.typography.titleLarge)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Files moved here are encrypted with AES-256-CTR (AndroidKeyStore) inside private app storage and hidden from system MediaStore.",
+                        "Files moved here are encrypted with AES-256-GCM (AndroidKeyStore) inside private app storage and hidden from system MediaStore.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -272,7 +272,7 @@ private fun VaultSetupPinView(onSetupPin: (String, String?) -> Unit) {
         )
         Text("Set Up Private Vault PIN", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Protect hidden media with PBKDF2-hashed PIN & AES-256-CTR file encryption. Add a recovery phrase to reset a forgotten PIN without exposing private files.",
+            "Protect hidden media with PBKDF2-hashed PIN & authenticated AES-256-GCM file encryption. Add a recovery phrase to reset a forgotten PIN without exposing private files.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

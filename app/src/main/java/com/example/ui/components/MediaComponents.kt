@@ -86,6 +86,9 @@ import coil.compose.AsyncImage
 import coil.decode.VideoFrameDecoder
 import coil.request.ImageRequest
 import coil.request.videoFrameMillis
+import android.content.ContentUris
+import android.net.Uri
+import com.example.PdPlayerApplication
 import com.example.R
 import com.example.data.local.db.PlaylistWithCount
 import com.example.domain.model.MediaInspectorInfo
@@ -125,7 +128,8 @@ object FormatUtils {
 @Composable
 fun rememberVideoImageLoader(): ImageLoader {
     val context = LocalContext.current
-    return remember(context) {
+    val appLoader = (context.applicationContext as? PdPlayerApplication)?.container?.imageLoader
+    return appLoader ?: remember(context) {
         ImageLoader.Builder(context)
             .components {
                 add(VideoFrameDecoder.Factory())
@@ -161,12 +165,32 @@ fun MediaThumbnail(
                 modifier = Modifier.fillMaxSize()
             )
         } else if (item.mediaType == MediaType.AUDIO) {
-            Image(
-                painter = painterResource(id = R.drawable.img_audio_vinyl_1796376693524),
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+            val albumArtUri = remember(item.albumId) {
+                item.albumId?.let {
+                    ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), it)
+                }
+            }
+            if (albumArtUri != null && !item.isPrivate) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(albumArtUri)
+                        .size(320)
+                        .build(),
+                    imageLoader = imageLoader,
+                    placeholder = painterResource(id = R.drawable.img_audio_vinyl_1796376693524),
+                    error = painterResource(id = R.drawable.img_audio_vinyl_1796376693524),
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Image(
+                    painter = painterResource(id = R.drawable.img_audio_vinyl_1796376693524),
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         } else {
             Icon(
                 imageVector = if (item.isPrivate) Icons.Default.Lock else Icons.Default.VideoFile,

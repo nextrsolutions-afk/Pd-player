@@ -244,6 +244,7 @@ fun PdPlayerApp(
 
     LaunchedEffect(libState.pendingDeleteRequest) {
         libState.pendingDeleteRequest?.let { (sender, _) ->
+            viewModel.suppressNextAppLockOnce()
             deleteIntentLauncher.launch(IntentSenderRequest.Builder(sender).build())
         }
     }
@@ -436,9 +437,18 @@ fun PdPlayerApp(
                                 favorites = favorites,
                                 hasPermission = libState.hasMediaPermission,
                                 imageLoader = imageLoader,
-                                onRequestPermission = { permissionLauncher.launch(requiredMediaPermissions) },
-                                onOpenFile = { singleFileLauncher.launch(arrayOf("video/*", "audio/*")) },
-                                onOpenSafFolder = { safFolderLauncher.launch(null) },
+                                onRequestPermission = {
+                                    viewModel.suppressNextAppLockOnce()
+                                    permissionLauncher.launch(requiredMediaPermissions)
+                                },
+                                onOpenFile = {
+                                    viewModel.suppressNextAppLockOnce()
+                                    singleFileLauncher.launch(arrayOf("video/*", "audio/*"))
+                                },
+                                onOpenSafFolder = {
+                                    viewModel.suppressNextAppLockOnce()
+                                    safFolderLauncher.launch(null)
+                                },
                                 onPlayMedia = { item, q -> launchMediaPlayer(item, q) },
                                 onResumeHistory = { entry ->
                                     val existing = viewModel.findMediaByUriString(entry.uri)
@@ -485,9 +495,18 @@ fun PdPlayerApp(
                                     val next = if (prefs.viewLayoutMode == ViewLayoutMode.LIST) ViewLayoutMode.GRID else ViewLayoutMode.LIST
                                     viewModel.updateUiAndLibraryPrefs(viewLayoutMode = next)
                                 },
-                                onRequestPermission = { permissionLauncher.launch(requiredMediaPermissions) },
-                                onOpenFile = { singleFileLauncher.launch(arrayOf("video/*")) },
-                                onOpenSafFolder = { safFolderLauncher.launch(null) },
+                                onRequestPermission = {
+                                    viewModel.suppressNextAppLockOnce()
+                                    permissionLauncher.launch(requiredMediaPermissions)
+                                },
+                                onOpenFile = {
+                                    viewModel.suppressNextAppLockOnce()
+                                    singleFileLauncher.launch(arrayOf("video/*"))
+                                },
+                                onOpenSafFolder = {
+                                    viewModel.suppressNextAppLockOnce()
+                                    safFolderLauncher.launch(null)
+                                },
                                 onPlayVideo = { item -> launchMediaPlayer(item, filteredVideos) },
                                 onToggleSelect = viewModel::toggleSelection,
                                 onSelectAll = { viewModel.selectAll(filteredVideos) },
@@ -512,9 +531,18 @@ fun PdPlayerApp(
                                     val next = if (prefs.viewLayoutMode == ViewLayoutMode.LIST) ViewLayoutMode.GRID else ViewLayoutMode.LIST
                                     viewModel.updateUiAndLibraryPrefs(viewLayoutMode = next)
                                 },
-                                onRequestPermission = { permissionLauncher.launch(requiredMediaPermissions) },
-                                onOpenFile = { singleFileLauncher.launch(arrayOf("audio/*")) },
-                                onOpenSafFolder = { safFolderLauncher.launch(null) },
+                                onRequestPermission = {
+                                    viewModel.suppressNextAppLockOnce()
+                                    permissionLauncher.launch(requiredMediaPermissions)
+                                },
+                                onOpenFile = {
+                                    viewModel.suppressNextAppLockOnce()
+                                    singleFileLauncher.launch(arrayOf("audio/*"))
+                                },
+                                onOpenSafFolder = {
+                                    viewModel.suppressNextAppLockOnce()
+                                    safFolderLauncher.launch(null)
+                                },
                                 onPlayAudio = { item, q -> launchMediaPlayer(item, q, audioOnly = true) },
                                 onShuffleAll = {
                                     if (filteredAudios.isNotEmpty()) {
@@ -524,7 +552,10 @@ fun PdPlayerApp(
                                 },
                                 onOpenEqualizer = { navController.navigate(PdRoute.Equalizer) },
                                 onToggleSelect = viewModel::toggleSelection,
+                                onSelectAll = { viewModel.selectAll(filteredAudios) },
                                 onClearSelection = viewModel::clearSelection,
+                                onMoveSelectedToVault = viewModel::moveSelectedToVault,
+                                onAddSelectedToPlaylist = { playlistDialogForSelection = true },
                                 onMoreClick = { actionSheetItem = it }
                             )
                         }
@@ -532,7 +563,10 @@ fun PdPlayerApp(
                         composable<PdRoute.Folders> {
                             FoldersScreen(
                                 folders = libState.folders,
-                                onOpenSafFolder = { safFolderLauncher.launch(null) },
+                                onOpenSafFolder = {
+                                    viewModel.suppressNextAppLockOnce()
+                                    safFolderLauncher.launch(null)
+                                },
                                 onFolderClick = { f -> navController.navigate(PdRoute.FolderDetail(f.path, f.name)) }
                             )
                         }
@@ -696,7 +730,10 @@ fun PdPlayerApp(
                                 onSelectAudioTrack = { viewModel.playbackController.selectAudioTrack(it) },
                                 onSelectSubtitleTrack = { viewModel.playbackController.selectSubtitleTrack(it) },
                                 onDisableSubtitles = { viewModel.playbackController.disableSubtitles() },
-                                onPickExternalSubtitle = { subtitlePickerLauncher.launch(arrayOf("*/*")) },
+                                onPickExternalSubtitle = {
+                                    viewModel.suppressNextAppLockOnce()
+                                    subtitlePickerLauncher.launch(arrayOf("*/*"))
+                                },
                                 onUpdateSubtitleDelay = { viewModel.playbackController.updateSubtitleDelay(it) },
                                 onUpdateSubtitleStyle = viewModel::updateSubtitles,
                                 onReapplySubtitleEncoding = { enc ->
@@ -721,13 +758,15 @@ fun PdPlayerApp(
                                 onSharePosition = { item, pos ->
                                     context.startActivity(Intent.createChooser(viewModel.buildSharePositionIntent(item, pos), "Share Playback Position"))
                                 },
-                                onVerifyPin = viewModel::verifyVaultPin
+                                onVerifyPin = viewModel::verifyVaultPin,
+                                onRetry = { viewModel.playbackController.retryCurrentMedia() }
                             )
                         }
 
                         composable<PdRoute.AudioPlayer> {
                             AudioPlayerScreen(
                                 playbackState = playbackState,
+                                imageLoader = imageLoader,
                                 onBack = { navController.popBackStack() },
                                 onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
                                 onSeekTo = { viewModel.playbackController.seekTo(it) },
@@ -754,6 +793,8 @@ fun PdPlayerApp(
                                 config = prefs.audioFx,
                                 capabilities = audioCaps,
                                 customProfiles = customEqProfiles,
+                                playbackState = playbackState,
+                                decoderTelemetry = decoderTelemetry,
                                 onBack = { navController.popBackStack() },
                                 onConfigChange = viewModel::updateAudioFx,
                                 onSaveCustomProfile = viewModel::saveCustomEqProfile,

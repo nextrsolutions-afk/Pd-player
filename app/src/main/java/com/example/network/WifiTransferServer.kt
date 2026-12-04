@@ -32,17 +32,20 @@ import java.net.URLEncoder
 import java.util.concurrent.CopyOnWriteArrayList
 
 object NetworkStreamValidator {
-    private val ALLOWED_SCHEMES = setOf("http", "https", "rtsp", "rtmp", "udp", "rtp", "smb")
+    private val ALLOWED_SCHEMES = setOf("http", "https", "rtsp")
 
     fun validateStreamUrl(rawUrl: String): Result<Uri> = runCatching {
         val trimmed = rawUrl.trim()
         require(trimmed.isNotEmpty()) { "Enter a valid media URL" }
         val uri = Uri.parse(trimmed)
         val scheme = uri.scheme?.lowercase()
-            ?: throw IllegalArgumentException("URL must include protocol (http://, https://, rtsp://)")
+            ?: throw IllegalArgumentException("URL must include protocol (https://, http://, or rtsp://)")
         require(scheme in ALLOWED_SCHEMES) {
-            if (scheme == "smb") "SMB requires an HTTP bridge or local network share URL"
-            else "Unsupported protocol: $scheme"
+            when (scheme) {
+                "smb" -> "SMB shares are not directly supported; use an HTTP/HTTPS bridge URL"
+                "rtmp", "udp", "rtp" -> "${scheme.uppercase()} streaming is not supported; use HTTPS, HLS (.m3u8), DASH (.mpd), or RTSP"
+                else -> "Unsupported protocol: $scheme (supported: https, http, rtsp)"
+            }
         }
         require(!uri.host.isNullOrBlank()) { "URL host cannot be empty" }
         uri
@@ -143,11 +146,13 @@ class WifiTransferServer(private val context: Context) {
             val method = parts[0].uppercase()
             val rawPath = parts[1]
 
-            // Read headers
+            // Read headers (bounded to prevent header flooding)
             var rangeHeader: String? = null
-            while (true) {
+            var headerCount = 0
+            while (headerCount < 64) {
                 val header = readLine(input) ?: break
                 if (header.isEmpty()) break
+                headerCount++
                 if (header.startsWith("Range:", ignoreCase = true)) {
                     rangeHeader = header.substringAfter(":").trim()
                 }
@@ -195,7 +200,10 @@ class WifiTransferServer(private val context: Context) {
         val totalSize = afd?.length?.takeIf { it > 0 } ?: item.sizeBytes
         afd?.close()
 
-        val mime = item.mimeType.ifBlank { "application/octet-stream" }
+        val safeMime = item.mimeType
+            .replace("\r", "")
+            .replace("\n", "")
+            .ifBlank { "application/octet-stream" }
         val encodedName = URLEncoder.encode(item.displayName, "UTF-8").replace("+", "%20")
 
         var start = 0L
@@ -219,8 +227,10 @@ class WifiTransferServer(private val context: Context) {
 
         val headers = StringBuilder().apply {
             append(statusLine)
-            append("Content-Type: $mime\r\n")
+            append("Content-Type: $safeMime\r\n")
             append("Accept-Ranges: bytes\r\n")
+            append("X-Content-Type-Options: nosniff\r\n")
+            append("Cache-Control: no-store\r\n")
             append("Content-Disposition: inline; filename*=UTF-8''$encodedName\r\n")
             if (contentLength >= 0) append("Content-Length: $contentLength\r\n")
             if (isPartial && totalSize > 0) append("Content-Range: bytes $start-$end/$totalSize\r\n")
@@ -311,6 +321,9 @@ class WifiTransferServer(private val context: Context) {
         val bytes = body.toByteArray(Charsets.UTF_8)
         val header = "HTTP/1.1 $code $reason\r\n" +
             "Content-Type: $contentType\r\n" +
+            "X-Content-Type-Options: nosniff\r\n" +
+            "X-Frame-Options: DENY\r\n" +
+            "Cache-Control: no-store\r\n" +
             "Content-Length: ${bytes.size}\r\n" +
             "Connection: close\r\n\r\n"
         output.write(header.toByteArray(Charsets.UTF_8))
@@ -318,10 +331,10 @@ class WifiTransferServer(private val context: Context) {
         output.flush()
     }
 
-    private fun readLine(input: InputStream): String? {
+    private fun readLine(input: InputStream, maxBytes: Int = 8192): String? {
         val out = ByteArrayOutputStream()
         var prev = -1
-        while (true) {
+        while (out.size() < maxBytes) {
             val b = input.read()
             if (b == -1) return if (out.size() == 0) null else out.toString("UTF-8")
             if (b == '\n'.code) {
@@ -331,6 +344,7 @@ class WifiTransferServer(private val context: Context) {
             out.write(b)
             prev = b
         }
+        return out.toString("UTF-8")
     }
 
     companion object {

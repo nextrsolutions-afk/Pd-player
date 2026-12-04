@@ -11,7 +11,8 @@ data class GestureConfig(
     val subtitleSwipeEnabled: Boolean = true,
     val gestureSensitivity: Float = 1.0f, // 0.5x to 2.0x
     val doubleTapSeekSeconds: Int = 10,
-    val longPressSpeedMultiplier: Float = 2.0f
+    val longPressSpeedMultiplier: Float = 2.0f,
+    val kidsLockEnabled: Boolean = false
 )
 
 data class SubtitleStyleConfig(
