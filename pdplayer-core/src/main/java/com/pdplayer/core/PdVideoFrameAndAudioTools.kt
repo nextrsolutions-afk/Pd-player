@@ -26,6 +26,7 @@ object PdVideoFrameAndAudioTools {
         title: String
     ): Result<Uri> = withContext(Dispatchers.IO) {
         runCatching {
+            require(videoUri.scheme != "pdvault") { "Disabled for Private Vault media" }
             val retriever = MediaMetadataRetriever()
             try {
                 retriever.setDataSource(context, videoUri)
@@ -76,6 +77,7 @@ object PdVideoFrameAndAudioTools {
         title: String
     ): Result<Uri> = withContext(Dispatchers.IO) {
         runCatching {
+            require(videoUri.scheme != "pdvault") { "Disabled for Private Vault media" }
             val extractor = MediaExtractor()
             val tempOut = File(context.cacheDir, "extract_${System.currentTimeMillis()}.m4a")
             try {

@@ -116,3 +116,63 @@ data class NetworkStreamHistoryEntity(
     val title: String,
     val lastOpenedAt: Long
 )
+
+@Entity(tableName = "media_category_overrides")
+data class MediaCategoryOverrideEntity(
+    @PrimaryKey val uri: String,
+    val categoryName: String,
+    val updatedAt: Long
+)
+
+@Entity(
+    tableName = "activity_logs",
+    indices = [
+        Index("timestampMs"),
+        Index("status"),
+        Index("operation")
+    ]
+)
+data class ActivityLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val timestampMs: Long,
+    val operation: String,
+    val provider: String,
+    val fileRef: String,
+    val status: String, // "SUCCESS", "PARTIAL", "FAILED", "CANCELLED"
+    val errorCategory: String = "",
+    val summary: String,
+    val recoveryAction: String = ""
+)
+
+@Entity(
+    tableName = "backup_records",
+    indices = [Index("createdAtMs")]
+)
+data class BackupRecordEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val createdAtMs: Long,
+    val fileName: String,
+    val destinationUri: String,
+    val destinationLabel: String,
+    val formatVersion: Int = 1,
+    val includesVault: Boolean = false,
+    val sizeBytes: Long,
+    val checksumSha256: String,
+    val itemCountSummary: String,
+    val status: String // "VERIFIED", "CREATED", "RESTORED", "FAILED"
+)
+
+@Entity(
+    tableName = "picked_file_bookmarks",
+    indices = [Index("category"), Index("addedAtMs")]
+)
+data class PickedFileBookmarkEntity(
+    @PrimaryKey val uri: String,
+    val displayName: String,
+    val mimeType: String,
+    val category: String, // "PHOTOS", "DOCUMENTS", "VIDEOS", "AUDIO", "SAF_TREE"
+    val sizeBytes: Long,
+    val lastModifiedMs: Long,
+    val addedAtMs: Long,
+    val origin: String // "PHOTO_PICKER", "SAF_DOCUMENT", "SAF_TREE"
+)

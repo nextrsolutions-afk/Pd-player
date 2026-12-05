@@ -26,6 +26,27 @@ object SubtitleConverter {
     fun cuesToWebVtt(cues: List<SubtitleCueItem>, delayMs: Long = 0L): String =
         PdSubtitleConverter.cuesToWebVtt(cues, delayMs)
 
+    fun cuesToSrt(cues: List<SubtitleCueItem>, delayMs: Long = 0L): String =
+        PdSubtitleConverter.cuesToSrt(cues, delayMs)
+
+    fun shiftCues(cues: List<SubtitleCueItem>, deltaMs: Long): List<SubtitleCueItem> =
+        PdSubtitleConverter.shiftCues(cues, deltaMs)
+
+    fun rescaleCues(
+        cues: List<SubtitleCueItem>,
+        anchor1SubMs: Long,
+        anchor1TargetMs: Long,
+        anchor2SubMs: Long,
+        anchor2TargetMs: Long
+    ): List<SubtitleCueItem> =
+        PdSubtitleConverter.rescaleCues(cues, anchor1SubMs, anchor1TargetMs, anchor2SubMs, anchor2TargetMs)
+
+    fun searchCues(cues: List<SubtitleCueItem>, query: String): List<SubtitleCueItem> =
+        PdSubtitleConverter.searchCues(cues, query)
+
+    fun scoreSubtitleMatch(videoBaseName: String, subtitleFileName: String): Int =
+        PdSubtitleConverter.scoreSubtitleMatch(videoBaseName, subtitleFileName)
+
     fun parseSrt(raw: String): List<SubtitleCueItem> = PdSubtitleConverter.parseSrt(raw)
     fun parseVtt(raw: String): List<SubtitleCueItem> = PdSubtitleConverter.parseVtt(raw)
     fun parseAss(raw: String): List<SubtitleCueItem> = PdSubtitleConverter.parseAss(raw)
@@ -39,7 +60,11 @@ class SubtitleEngine(context: Context) {
     private val core = PdSubtitleEngine(context)
 
     fun findMatchingExternalSubtitle(videoItem: MediaItemModel): Uri? =
-        core.findMatchingExternalSubtitle(videoItem.absolutePath)
+        core.findMatchingExternalSubtitle(
+            absolutePath = videoItem.absolutePath,
+            displayName = videoItem.displayName,
+            title = videoItem.title
+        )
 
     fun prepareExternalSubtitle(
         uri: Uri,
@@ -47,4 +72,10 @@ class SubtitleEngine(context: Context) {
         delayMs: Long
     ): Result<SubtitlePreparationResult> =
         core.prepareExternalSubtitle(uri, encodingCharset, delayMs)
+
+    fun loadExternalSubtitleCues(
+        uri: Uri,
+        encodingCharset: String = "UTF-8"
+    ): Result<List<SubtitleCueItem>> =
+        core.loadExternalSubtitleCues(uri, encodingCharset)
 }

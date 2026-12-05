@@ -477,6 +477,98 @@ class PrivacyVaultManager(
         privateMediaDao.deletePrivateMedia(vaultEntityId)
     }
 
+    suspend fun getAllUnlockedVaultEntities(): List<PrivateMediaEntity> = withContext(Dispatchers.IO) {
+        check(_isVaultUnlocked.value) { "Unlock Private Vault before exporting backup" }
+        privateMediaDao.getAllPrivateMediaList()
+    }
+
+    suspend fun decryptVaultItemToStream(entity: PrivateMediaEntity, out: OutputStream) =
+        withContext(Dispatchers.IO) {
+            check(_isVaultUnlocked.value) { "Unlock Private Vault before reading vault media" }
+            val srcFile = File(vaultDir, entity.vaultFileName)
+            check(srcFile.exists()) { "Encrypted vault file missing" }
+            when (entity.encryptionScheme) {
+                VaultCrypto.SCHEME_GCM_DEK_V3 -> decryptV3FileToStream(entity, srcFile, out)
+                VaultCrypto.SCHEME_GCM_CHUNKED_V2 -> decryptV2FileToStream(entity, srcFile, out)
+                else -> decryptCtrFileToStream(entity, srcFile, out)
+            }
+        }
+
+    suspend fun importStreamToVault(
+        displayName: String,
+        mimeType: String,
+        mediaType: String,
+        durationMs: Long,
+        width: Int,
+        height: Int,
+        inputStream: InputStream
+    ): Result<Long> = withContext(Dispatchers.IO) {
+        runCatching {
+            check(_isVaultUnlocked.value) { "Unlock Private Vault before importing backup" }
+            val fileUuid = UUID.randomUUID().toString()
+            val noncePrefix = VaultCrypto.generateGcmNoncePrefix()
+            val chunkSize = VaultCrypto.DEFAULT_GCM_CHUNK_SIZE
+            val vaultFileName = "pv_$fileUuid.enc"
+            val tmpFile = File(vaultDir, "$vaultFileName.tmp")
+            val destFile = File(vaultDir, vaultFileName)
+
+            val dekBytes = VaultCrypto.generatePerFileDekBytes()
+            val fileDek = SecretKeySpec(dekBytes, "AES")
+            try {
+                val masterWrapKey = keyProvider.getOrCreateVaultMasterWrapKey()
+                val wrappedDek = try {
+                    VaultCrypto.wrapFileDek(masterWrapKey, dekBytes, fileUuid)
+                } finally {
+                    VaultCrypto.zeroize(dekBytes)
+                }
+
+                val totalBytes = try {
+                    val count = FileOutputStream(tmpFile).use { out ->
+                        val written = encryptStreamChunkedGcmV3(inputStream, out, fileDek, fileUuid, noncePrefix, chunkSize)
+                        runCatching { out.fd.sync() }
+                        written
+                    }
+                    verifyV3EncryptedFileIntegrity(tmpFile, fileDek, fileUuid, noncePrefix, chunkSize, count)
+                    if (!tmpFile.renameTo(destFile)) {
+                        throw IllegalStateException("Atomic rename of imported vault file failed")
+                    }
+                    count
+                } catch (t: Throwable) {
+                    tmpFile.delete()
+                    destFile.delete()
+                    throw t
+                }
+
+                val entity = PrivateMediaEntity(
+                    originalDisplayName = displayName,
+                    originalMimeType = mimeType.ifBlank { if (mediaType == MediaType.AUDIO.name) "audio/*" else "video/*" },
+                    vaultFileName = vaultFileName,
+                    mediaType = mediaType,
+                    durationMs = durationMs,
+                    sizeBytes = totalBytes,
+                    width = width,
+                    height = height,
+                    addedAt = System.currentTimeMillis(),
+                    ivHex = noncePrefix.toHex(),
+                    encryptionScheme = VaultCrypto.SCHEME_GCM_DEK_V3,
+                    chunkSizeBytes = chunkSize,
+                    fileUuid = fileUuid,
+                    wrappedKeyHex = wrappedDek.wrappedKeyBytes.toHex(),
+                    wrapIvHex = wrappedDek.wrapIvBytes.toHex()
+                )
+                try {
+                    privateMediaDao.insertPrivateMedia(entity)
+                } catch (t: Throwable) {
+                    destFile.delete()
+                    throw t
+                }
+            } finally {
+                VaultCrypto.zeroize(dekBytes)
+                runCatching { fileDek.destroy() }
+            }
+        }
+    }
+
     private fun encryptStreamChunkedGcmV3(
         src: InputStream,
         out: OutputStream,

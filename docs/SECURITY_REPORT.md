@@ -54,4 +54,13 @@
 - **Scoped File Sharing**: `file_paths.xml` limits `FileProvider` strictly to `shared_media/`. `FileOperationsManager.buildShareIntent` throws `IllegalArgumentException` on private/vault items.
 - **Transport Policy**: `network_security_config.xml` sets global `<base-config cleartextTrafficPermitted="false">` with loopback (`localhost` / `127.0.0.1`) permitted only for local diagnostics/tests.
 - **Screen Capture Protection (`FLAG_SECURE`)**: `PdPlayerApp` sets `WindowManager.LayoutParams.FLAG_SECURE` whenever lock-screen privacy is enabled, App Lock is locked, the Private Vault screen is active, or `currentItem?.isPrivate == true`.
-- **No Sensitive Logging**: Neither PINs, recovery phrases, session tokens, DEKs, nor private vault filenames are logged.
+- **No Sensitive Logging**: Neither PINs, recovery phrases, session tokens, DEKs, nor private vault filenames are logged. `ActivityLogger.sanitizeDetails()` scrubs `Bearer` tokens, `token=`, `pin:`, `passphrase=`, and `pdvault://` URIs before writing to Room `activity_logs`.
+
+---
+
+## 4. Backup Encryption, Least-Privilege Permissions & Cloud Opt-Out
+
+- **Encrypted App Archives (`.pdbak` / `PDBK_V1`)**: `AppBackupManager` derives a 256-bit AES key via `PBKDF2WithHmacSHA256` (`210,000` iterations, 16-byte random salt) and encrypts JSON payloads with AES-256-GCM (12-byte random IV, header envelope bound as AAD) plus SHA-256 payload verification. Strictly **excludes** PIN hashes, recovery phrases, lockout counters, Android Keystore keys, temp caches, and Private Vault media.
+- **Separate Portable Vault Export (`.pdvaultbak` / `PDVB_V1`)**: Opt-in only when the Private Vault is already unlocked; re-encrypts vault content under an explicit passphrase and rejects cross-type import with `.pdbak`. Standard `restoreBackup()` captures a pre-restore safety snapshot and executes Room updates inside `database.withTransaction` with deterministic rollback on error.
+- **Least-Privilege Local File Access**: Uses Android's zero-permission `PickMultipleVisualMedia`, `OpenMultipleDocuments`, and `OpenDocumentTree` alongside existing media permissions (`READ_MEDIA_VIDEO`/`READ_MEDIA_AUDIO`). Broad permissions such as `READ_MEDIA_IMAGES` and `MANAGE_EXTERNAL_STORAGE` are intentionally omitted.
+- **Cloud Accounts Opted Out**: Google Drive & Google Photos OAuth were explicitly declined by the user; no Google Sign-In/Drive/Photos APIs, tokens, or simulated cloud accounts exist. `PrivacyCenterScreen` discloses `"Google Drive & Google Photos: Disabled (Opted Out)"`.

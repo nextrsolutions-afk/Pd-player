@@ -20,24 +20,30 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Subtitles
@@ -126,13 +132,13 @@ private enum class SettingsCategory(
         title = "Privacy & Storage",
         icon = Icons.Default.Security,
         testTag = "settings_category_privacy",
-        keywords = "private vault pin biometric app lock timeout lock screen playback lock security"
+        keywords = "private vault pin biometric app lock timeout lock screen playback lock security permissions storage cache"
     ),
     NETWORK_DIAGNOSTICS(
         title = "Network, Trash & Diagnostics",
         icon = Icons.Default.Memory,
         testTag = "settings_category_network",
-        keywords = "wifi transfer lan network stream trash recently deleted codec mediacodec clear history"
+        keywords = "wifi transfer lan network stream trash recently deleted codec mediacodec clear history backup restore activity logs"
     )
 }
 
@@ -183,7 +189,13 @@ fun SettingsScreen(
     onNavigateFolders: () -> Unit = {},
     onNavigatePlaylists: () -> Unit = {},
     onNavigateFavorites: () -> Unit = {},
-    rootTestTag: String = "settings_screen"
+    onNavigateFiles: () -> Unit = {},
+    onNavigateStorage: () -> Unit = {},
+    onNavigatePrivacyCenter: () -> Unit = {},
+    onNavigateBackupRestore: () -> Unit = {},
+    onNavigateActivityLogs: () -> Unit = {},
+    rootTestTag: String = "settings_screen",
+    onToggleSceneDetection: ((Boolean) -> Unit)? = null
 ) {
     var selectedCategoryName by rememberSaveable { mutableStateOf<String?>(null) }
     val selectedCategory = remember(selectedCategoryName) {
@@ -214,6 +226,9 @@ fun SettingsScreen(
                     onNavigateFolders = onNavigateFolders,
                     onNavigatePlaylists = onNavigatePlaylists,
                     onNavigateFavorites = onNavigateFavorites,
+                    onNavigateFiles = onNavigateFiles,
+                    onNavigateStorage = onNavigateStorage,
+                    onNavigateBackupRestore = onNavigateBackupRestore,
                     modifier = Modifier
                         .width(320.dp)
                         .fillMaxHeight()
@@ -233,7 +248,12 @@ fun SettingsScreen(
                     onNavigateVault = onNavigateVault,
                     onNavigateTrash = onNavigateTrash,
                     onNavigateNetwork = onNavigateNetwork,
+                    onNavigateStorage = onNavigateStorage,
+                    onNavigatePrivacyCenter = onNavigatePrivacyCenter,
+                    onNavigateBackupRestore = onNavigateBackupRestore,
+                    onNavigateActivityLogs = onNavigateActivityLogs,
                     onOpenCodecs = { showCodecDialog = true },
+                    onToggleSceneDetection = onToggleSceneDetection,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
@@ -256,7 +276,12 @@ fun SettingsScreen(
                     onNavigateVault = onNavigateVault,
                     onNavigateTrash = onNavigateTrash,
                     onNavigateNetwork = onNavigateNetwork,
+                    onNavigateStorage = onNavigateStorage,
+                    onNavigatePrivacyCenter = onNavigatePrivacyCenter,
+                    onNavigateBackupRestore = onNavigateBackupRestore,
+                    onNavigateActivityLogs = onNavigateActivityLogs,
                     onOpenCodecs = { showCodecDialog = true },
+                    onToggleSceneDetection = onToggleSceneDetection,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
@@ -276,6 +301,9 @@ fun SettingsScreen(
                     onNavigateFolders = onNavigateFolders,
                     onNavigatePlaylists = onNavigatePlaylists,
                     onNavigateFavorites = onNavigateFavorites,
+                    onNavigateFiles = onNavigateFiles,
+                    onNavigateStorage = onNavigateStorage,
+                    onNavigateBackupRestore = onNavigateBackupRestore,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -317,6 +345,9 @@ private fun SettingsOverviewList(
     onNavigateFolders: () -> Unit = {},
     onNavigatePlaylists: () -> Unit = {},
     onNavigateFavorites: () -> Unit = {},
+    onNavigateFiles: () -> Unit = {},
+    onNavigateStorage: () -> Unit = {},
+    onNavigateBackupRestore: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accents = LocalPdAccents.current
@@ -423,14 +454,19 @@ private fun SettingsOverviewList(
                                 }
                             }
                         }
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            MeColoredChip("Files", Icons.Default.FolderOpen, accents.sky, onNavigateFiles, "me_files_chip")
                             MeColoredChip("Videos", Icons.Default.VideoLibrary, accents.cyan, onNavigateVideos, "me_videos_chip")
                             MeColoredChip("Folders", Icons.Default.Folder, accents.amber, onNavigateFolders, "me_folders_chip")
                             MeColoredChip("Playlists", Icons.AutoMirrored.Filled.PlaylistPlay, accents.emerald, onNavigatePlaylists, "me_playlists_chip")
                             MeColoredChip("Favorites", Icons.Default.Favorite, accents.coral, onNavigateFavorites, "me_favorites_chip")
+                            MeColoredChip("Storage", Icons.Default.SdStorage, accents.violet, onNavigateStorage, "me_storage_chip")
+                            MeColoredChip("Backup", Icons.Default.Backup, accents.emerald, onNavigateBackupRestore, "me_backup_chip")
                         }
                     }
                 }
@@ -655,7 +691,12 @@ private fun SettingsCategoryDetailPane(
     onNavigateVault: () -> Unit,
     onNavigateTrash: () -> Unit,
     onNavigateNetwork: () -> Unit,
+    onNavigateStorage: () -> Unit = {},
+    onNavigatePrivacyCenter: () -> Unit = {},
+    onNavigateBackupRestore: () -> Unit = {},
+    onNavigateActivityLogs: () -> Unit = {},
     onOpenCodecs: () -> Unit,
+    onToggleSceneDetection: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.testTag("settings_detail_${category.name.lowercase()}")) {
@@ -764,6 +805,11 @@ private fun SettingsCategoryDetailPane(
                             }
                             SettingToggle("Low-Memory Buffer Mode", preferences.lowMemoryMode) {
                                 onUpdatePlayback(null, null, null, null, null, null, null, null, null, it)
+                            }
+                            if (onToggleSceneDetection != null) {
+                                SettingToggle("Auto Scene Detection (Thumbnails & Timeline)", preferences.sceneDetectionEnabled) {
+                                    onToggleSceneDetection(it)
+                                }
                             }
                         }
                     }
@@ -906,6 +952,20 @@ private fun SettingsCategoryDetailPane(
                                 trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
                                 modifier = Modifier.clickable(onClick = onNavigateVault).testTag("settings_vault_row")
                             )
+                            ListItem(
+                                headlineContent = { Text("Privacy & Permissions Center") },
+                                supportingContent = { Text("Audit runtime permissions, share prompts & retention") },
+                                leadingContent = { Icon(Icons.Default.Security, contentDescription = null) },
+                                trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
+                                modifier = Modifier.clickable(onClick = onNavigatePrivacyCenter).testTag("settings_privacy_center_row")
+                            )
+                            ListItem(
+                                headlineContent = { Text("Storage Manager & Cache Limits") },
+                                supportingContent = { Text("Inspect device space, caches, trash & vault usage") },
+                                leadingContent = { Icon(Icons.Default.SdStorage, contentDescription = null) },
+                                trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
+                                modifier = Modifier.clickable(onClick = onNavigateStorage).testTag("settings_storage_row")
+                            )
                             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                             SettingToggle("Require PIN on App Launch / Resume", p.appLockEnabled && p.hasPinConfigured) { enabled ->
                                 if (!p.hasPinConfigured) onNavigateVault()
@@ -938,6 +998,20 @@ private fun SettingsCategoryDetailPane(
                 SettingsCategory.NETWORK_DIAGNOSTICS -> {
                     item {
                         SettingsCard(title = "Network, Trash & Diagnostics", icon = Icons.Default.Memory) {
+                            ListItem(
+                                headlineContent = { Text("Backup & Restore (.pdbak)") },
+                                supportingContent = { Text("Encrypted app archive, verify checksums & restore") },
+                                leadingContent = { Icon(Icons.Default.Backup, contentDescription = null) },
+                                trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
+                                modifier = Modifier.clickable(onClick = onNavigateBackupRestore).testTag("settings_backup_row")
+                            )
+                            ListItem(
+                                headlineContent = { Text("Activity & Diagnostics Log") },
+                                supportingContent = { Text("View file, backup & cleanup records") },
+                                leadingContent = { Icon(Icons.Default.History, contentDescription = null) },
+                                trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
+                                modifier = Modifier.clickable(onClick = onNavigateActivityLogs).testTag("settings_activity_logs_row")
+                            )
                             ListItem(
                                 headlineContent = { Text("Network Streams & Wi-Fi Transfer") },
                                 supportingContent = { Text("Stream HLS/DASH/RTSP or share over LAN") },

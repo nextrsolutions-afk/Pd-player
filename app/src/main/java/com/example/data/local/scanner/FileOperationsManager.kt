@@ -329,6 +329,9 @@ class FileOperationsManager(
     }
 
     fun buildSharePositionIntent(item: MediaItemModel, positionMs: Long): Intent {
+        require(!item.isPrivate && item.uri.scheme != "pdvault") {
+            "Encrypted Private Vault items cannot be shared"
+        }
         val sec = positionMs / 1000L
         val mins = sec / 60L
         val rem = sec % 60L

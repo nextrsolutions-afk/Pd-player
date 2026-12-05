@@ -35,7 +35,10 @@ data class AudioFxConfig(
     val trebleBoostLevel: Int = 0,      // 0..100
     val volumeBoostPercent: Int = 0,    // 0..100 (soft-limited gain)
     val leftRightBalance: Float = 0f,   // -1.0 (Left) .. +1.0 (Right)
-    val monoAudioEnabled: Boolean = false
+    val monoAudioEnabled: Boolean = false,
+    val dialogueClarityEnabled: Boolean = false,
+    val audioNormalizationEnabled: Boolean = false,
+    val noiseReductionEnabled: Boolean = false
 )
 
 data class PrivacyConfig(
@@ -46,7 +49,20 @@ data class PrivacyConfig(
     val lockScreenPrivacyEnabled: Boolean = false,
     val playbackPinLockEnabled: Boolean = false,
     val failedPinAttempts: Int = 0,
-    val pinLockoutUntilMs: Long = 0L
+    val pinLockoutUntilMs: Long = 0L,
+    val confirmBeforeSharingFiles: Boolean = true
+)
+
+data class StorageAndBackupConfig(
+    val maxCacheLimitMb: Int = 256,
+    val autoCleanTempCache: Boolean = true,
+    val activityLogRetentionDays: Int = 30,
+    val autoBackupEnabled: Boolean = false,
+    val autoBackupFrequencyDays: Int = 7,
+    val autoBackupDestinationUri: String? = null,
+    val lastBackupTimestampMs: Long = 0L,
+    val lastBackupStatus: String = "Never",
+    val lastBackupChecksum: String = ""
 )
 
 data class PlayerPreferences(
@@ -61,7 +77,7 @@ data class PlayerPreferences(
     val batterySaverMode: Boolean = false,
     val lowMemoryMode: Boolean = false,
     val themeStyle: PlayerThemeStyle = PlayerThemeStyle.MIDNIGHT_CINEMA,
-    val viewLayoutMode: ViewLayoutMode = ViewLayoutMode.LIST,
+    val viewLayoutMode: ViewLayoutMode = ViewLayoutMode.GRID,
     val sortField: SortField = SortField.DATE,
     val sortOrder: SortOrder = SortOrder.DESC,
     val showHiddenFolders: Boolean = false,
@@ -70,8 +86,11 @@ data class PlayerPreferences(
     val toolbarShowAbRepeat: Boolean = true,
     val toolbarShowAudioOnly: Boolean = true,
     val toolbarShowPip: Boolean = true,
+    val sceneDetectionEnabled: Boolean = true,
+    val customSpeedPresets: List<Float> = emptyList(),
     val gestures: GestureConfig = GestureConfig(),
     val subtitles: SubtitleStyleConfig = SubtitleStyleConfig(),
     val audioFx: AudioFxConfig = AudioFxConfig(),
-    val privacy: PrivacyConfig = PrivacyConfig()
+    val privacy: PrivacyConfig = PrivacyConfig(),
+    val management: StorageAndBackupConfig = StorageAndBackupConfig()
 )

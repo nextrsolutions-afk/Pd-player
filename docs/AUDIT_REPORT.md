@@ -3,8 +3,7 @@
 ## 1. Scope & Baseline Notes
 
 - **Inspected Root**: `/app/applet` (multi-module Gradle project: `:app`, `:pdplayer-core`, `:pdplayer-ui`, `:pdplayer-sample`).
-- **Verified Upstream State**: Branch `main` on `nextrsolutions-afk/Pd-player`, latest remote commit `95b4e5658fa3db21d9ca4190b66602046ee45e40` (`Update codebase and run full CI verification`), GitHub Actions run `47506552644` (`completed` / `success`). Because `/app/applet` has no `.git` directory or push credentials, all audit upgrades are applied locally on disk.
-- **Source of Truth**: All workspace source files, manifests, XML configurations, Room schema/migrations, Gradle version catalog, and test suites on disk.
+- **Source of Truth**: All workspace source files, manifests, XML configurations, Room v5 schema/migrations (`MIGRATION_1_2`..`MIGRATION_4_5`), Gradle version catalog, and test suites on disk. (Note: `/app/applet` has no `.git` history or push credentials; all changes reside locally on disk.)
 
 ---
 
@@ -41,12 +40,21 @@
 | `batterySaverMode` persisted and toggled in Settings with zero runtime consumers | No power-saving behavior applied | Added `batterySaverMode` to `PdPlayerConfig` / `PdPlaybackUiConfig`, throttled `PdPlayerController` idle/playing ticker wakeups when enabled (while keeping A-B repeat accurate), and added `preferHardwareOnAuto` to `PdCoreMediaCodecSelector` / `PdRenderersFactory` to prefer hardware decoders on `AUTO` |
 | `longPressSpeedMultiplier` used at runtime (`PdVideoPlayerView`) had no multiplier selector in Settings | Users were locked to the `2.0x` default unless edited programmatically | Added **Long-Press Speed Multiplier** chips (`1.5x`, `2.0x`, `2.5x`, `3.0x`) under **Settings → Gestures & Kids Lock** when long-press speed is enabled |
 
+### 2.6 Personal File Manager, Storage Manager, Encrypted Backup & Privacy Center
+| Capability | Implementation & Safeguards |
+| --- | --- |
+| Local File Management (`FilesScreen` / `PersonalFileManager`) | Unified browser for Videos, Photos (via zero-permission `PickMultipleVisualMedia`), Audio, Documents (`OpenMultipleDocuments` & `MediaStore.Downloads` API 29+), and SAF folders (`OpenDocumentTree`), with search, sort, Grid/List toggle, metadata inspector, safe rename/copy/share (`confirmBeforeSharingFiles`), and Favorites. Broad `READ_MEDIA_IMAGES` / `MANAGE_EXTERNAL_STORAGE` permissions are not added. |
+| Storage Manager (`StorageManagerScreen` / `StorageManager`) | `StatFs` device metrics, itemized app-managed storage (thumbnails, shared cache, temp cache, trash, backups, aggregate-only Private Vault size, Room DB+WAL/SHM), Cache/Trash cleanup, configurable cache limit auto-trim on launch (`maxCacheLimitMb`), and retention toggles. |
+| Encrypted Backup & Restore (`BackupRestoreScreen` / `AppBackupManager`) | AES-256-GCM + PBKDF2-HMAC-SHA256 (210k iterations) + SHA-256 `.pdbak` archives for Room tables & DataStore preferences (excluding PIN/recovery hashes, lockout state, Keystore keys, Private Vault), verification preview, pre-restore snapshot, transactional Room restore + rollback, backup reminder schedule, and separate opt-in `.pdvaultbak` portable vault export/import. Replaced API-26 `java.util.Base64` with `android.util.Base64` for `minSdk = 24` compatibility. |
+| Privacy & Activity Diagnostics (`PrivacyCenterScreen`, `ActivityDiagnosticsScreen`, `ActivityLogger`) | Permission audit panel, system app-settings shortcut, explicit `"Google Drive & Google Photos: Disabled (Opted Out)"` notice, Room v5 `activity_logs` audit trail with token/PIN/`pdvault://` redaction and retention pruning. |
+
 ---
 
 ## 3. Feature Status Overview
 
-- **Preserved & Verified**: Full `:pdplayer-core` & `:pdplayer-ui` modularity, `:pdplayer-sample` demo app, MediaStore + SAF library + hidden folders + duplicate detection + Trash recovery, Media3 `ExoPlayer` + `MediaSessionService` foreground/background service, HW/SW/AUTO codec selector, MX gestures + Kids Lock + Screen Lock + PiP + Mini Player, 5-band Equalizer + Bass Boost + Virtualizer + PCM Treble/Volume Boost/Mono/Balance, external subtitle conversion + encoding + sync delay, AES-256-GCM V3 Private Vault, Network stream validator (`http`/`https`/`rtsp`), Local Wi-Fi Transfer server + QR code.
-- **Intentional Limitations**:
+- **Preserved & Verified**: Full `:pdplayer-core` & `:pdplayer-ui` modularity, `:pdplayer-sample` demo app, MediaStore + SAF library + Personal File Manager (`FilesScreen`), Storage Manager (`StorageManagerScreen`), Encrypted App & Portable Vault Backup (`BackupRestoreScreen`), Privacy & Permissions Center (`PrivacyCenterScreen`), Activity Diagnostics (`ActivityDiagnosticsScreen`), Room v5 (`MIGRATION_1_2`..`MIGRATION_4_5`), Media3 `ExoPlayer` + `MediaSessionService`, HW/SW/AUTO codec selector, MX gestures + Kids Lock + Screen Lock + PiP + Mini Player, 5-band Equalizer + Audio FX, external subtitle engine + offline subtitle generator + scene detection, AES-256-GCM V3 Private Vault, Network stream validator (`http`/`https`/`rtsp`), Local Wi-Fi Transfer server + QR code.
+- **Intentional Limitations & User Opt-Outs**:
+  - **Google Drive & Google Photos**: Intentionally disabled per explicit user opt-out (`set_up_oauth` declined); no Drive/Photos APIs, OAuth tokens, or simulated cloud listings are present.
   - `smb://`, `rtmp://`, `udp://`, `rtp://` remain explicitly rejected by `NetworkStreamValidator` without third-party native protocol plugins.
   - Binary DVD VobSub (`.idx` / MPEG-PS `.sub`) bitmaps are rejected cleanly with user guidance.
   - Proprietary bundled FFmpeg decoder extensions are not packaged; SW mode prioritizes platform software codecs (`c2.android.*` / `OMX.google.*`).

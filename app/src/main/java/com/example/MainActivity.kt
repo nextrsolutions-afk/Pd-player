@@ -16,6 +16,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.PdPlayerApp
 import com.example.ui.viewmodel.PdPlayerViewModel
+import com.pdplayer.ui.buildPdPipParams
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : FragmentActivity() {
@@ -69,13 +70,23 @@ class MainActivity : FragmentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        val state = viewModel.playbackState.value
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
             isVideoPlayerActive &&
-            viewModel.playbackState.value.isPlaying
+            state.isPlaying
         ) {
             runCatching {
-                enterPictureInPictureMode(PictureInPictureParams.Builder().build())
+                enterPictureInPictureMode(
+                    buildPdPipParams(
+                        context = this,
+                        isPlaying = state.isPlaying,
+                        isLocked = viewModel.preferences.value.gestures.kidsLockEnabled,
+                        videoWidth = state.videoWidth,
+                        videoHeight = state.videoHeight,
+                        rotationDegrees = state.rotationDegrees
+                    )
+                )
             }
         }
     }

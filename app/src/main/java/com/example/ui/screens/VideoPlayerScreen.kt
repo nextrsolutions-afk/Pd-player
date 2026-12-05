@@ -17,6 +17,7 @@ import com.example.playback.PlaybackUiState
 import com.example.playback.toApp
 import com.example.playback.toCore
 import com.example.playback.toCorePlaybackUiConfig
+import com.pdplayer.core.PdSubtitleCueItem
 import com.pdplayer.ui.PdVideoPlayerView
 import com.pdplayer.ui.findComponentActivity as coreFindComponentActivity
 
@@ -61,7 +62,15 @@ fun VideoPlayerScreen(
     onInspectVideo: (MediaItemModel) -> Unit,
     onSharePosition: (MediaItemModel, Long) -> Unit,
     onVerifyPin: suspend (String) -> PinVerificationResult,
-    onRetry: () -> Unit = {}
+    onRetry: () -> Unit = {},
+    onSaveCustomSpeedPreset: ((Float) -> Unit)? = null,
+    onRemoveCustomSpeedPreset: ((Float) -> Unit)? = null,
+    onChangeLongPressSpeed: ((Float) -> Unit)? = null,
+    onApplyEditedCues: ((List<PdSubtitleCueItem>, String) -> Unit)? = null,
+    onExportSubtitles: ((String) -> Unit)? = null,
+    aiSubtitleTabContent: (@Composable (onCloseSheet: () -> Unit) -> Unit)? = null,
+    onOpenScenes: (() -> Unit)? = null,
+    sceneCountBadge: Int = 0
 ) {
     PdVideoPlayerView(
         playbackState = playbackState.toCore(),
@@ -105,6 +114,14 @@ fun VideoPlayerScreen(
             { _, posMs -> onSharePosition(current, posMs) }
         },
         onRetry = onRetry,
+        onSaveCustomSpeedPreset = onSaveCustomSpeedPreset,
+        onRemoveCustomSpeedPreset = onRemoveCustomSpeedPreset,
+        onChangeLongPressSpeed = onChangeLongPressSpeed,
+        onApplyEditedCues = onApplyEditedCues,
+        onExportSubtitles = onExportSubtitles,
+        aiSubtitleTabContent = aiSubtitleTabContent,
+        onOpenScenes = onOpenScenes,
+        sceneCountBadge = sceneCountBadge,
         pinUnlockDialog = { onUnlocked, onDismiss ->
             PlaybackPinUnlockDialog(
                 onVerify = onVerifyPin,

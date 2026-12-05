@@ -24,6 +24,12 @@ import java.io.File
 
 class MediaStoreScanner(private val context: Context) {
 
+    fun getMediaStoreVersion(): String? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        runCatching { MediaStore.getVersion(context, MediaStore.VOLUME_EXTERNAL) }.getOrNull()
+    } else {
+        null
+    }
+
     suspend fun scanVideos(): List<MediaItemModel> = withContext(Dispatchers.IO) {
         val result = mutableListOf<MediaItemModel>()
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -427,7 +433,13 @@ class MediaStoreScanner(private val context: Context) {
     fun findDuplicateGroups(items: List<MediaItemModel>): List<DuplicateGroup> {
         return items
             .filter { it.sizeBytes > 0L }
-            .groupBy { "${it.sizeBytes}_${it.durationMs / 1000L}" }
+            .groupBy { item ->
+                if (item.durationMs > 0L) {
+                    "${item.sizeBytes}_${item.durationMs / 1000L}"
+                } else {
+                    "${item.sizeBytes}_0_${item.width}x${item.height}_${item.displayName.lowercase()}"
+                }
+            }
             .filterValues { it.size > 1 }
             .map { (key, group) ->
                 DuplicateGroup(

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -97,6 +98,7 @@ import android.net.Uri
 import com.example.PdPlayerApplication
 import com.example.R
 import com.example.data.local.db.PlaylistWithCount
+import com.example.domain.model.MediaCategory
 import com.example.domain.model.MediaInspectorInfo
 import com.example.domain.model.MediaItemModel
 import com.example.domain.model.MediaType
@@ -390,6 +392,10 @@ fun MediaListItemRow(
                     append(FormatUtils.formatSize(item.sizeBytes))
                     append(" • ")
                     append(item.folderName)
+                    if (item.mediaType == MediaType.VIDEO && !item.isPrivate && item.category != MediaCategory.OTHER_VIDEOS) {
+                        append(" • ")
+                        append(item.category.label)
+                    }
                 }
                 Text(
                     text = meta,
@@ -737,7 +743,8 @@ fun MediaActionBottomSheet(
     onCopy: () -> Unit,
     onShare: () -> Unit,
     onInspect: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onChangeCategory: (() -> Unit)? = null
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -770,6 +777,14 @@ fun MediaActionBottomSheet(
                     leadingContent = { Icon(Icons.Default.AudioFile, contentDescription = null) },
                     modifier = Modifier.clickable { onExtractAudio(); onDismiss() }
                 )
+                if (!item.isPrivate && !item.isNetworkStream && onChangeCategory != null) {
+                    ListItem(
+                        headlineContent = { Text("Category: ${item.category.label}") },
+                        supportingContent = { Text("Tap to change or reset auto-detection") },
+                        leadingContent = { Icon(Icons.Default.Category, contentDescription = null) },
+                        modifier = Modifier.clickable { onChangeCategory(); onDismiss() }
+                    )
+                }
             }
             ListItem(
                 headlineContent = { Text(if (isFavorite) "Remove from Favorites" else "Add to Favorites") },
@@ -961,6 +976,42 @@ fun RenameMediaDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+fun CategoryPickerDialog(
+    currentCategory: MediaCategory,
+    onSelectCategory: (MediaCategory?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Set Video Category") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                ListItem(
+                    headlineContent = { Text("Auto-Detect (Recommended)") },
+                    supportingContent = { Text("Classify automatically from folder, filename & duration") },
+                    modifier = Modifier.clickable { onSelectCategory(null); onDismiss() }
+                )
+                HorizontalDivider()
+                MediaCategory.assignableVideoCategories.forEach { cat ->
+                    ListItem(
+                        headlineContent = { Text(cat.label) },
+                        trailingContent = {
+                            if (currentCategory == cat) {
+                                Icon(Icons.Default.CheckCircle, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
+                            }
+                        },
+                        modifier = Modifier.clickable { onSelectCategory(cat); onDismiss() }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
         }
     )
 }

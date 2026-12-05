@@ -74,7 +74,8 @@ data class MediaItemModel(
     val albumId: Long? = null,
     val isPrivate: Boolean = false,
     val vaultEntityId: Long? = null,
-    val isNetworkStream: Boolean = false
+    val isNetworkStream: Boolean = false,
+    val category: MediaCategory = MediaCategory.OTHER_VIDEOS
 ) {
     val resolutionLabel: String
         get() = when {

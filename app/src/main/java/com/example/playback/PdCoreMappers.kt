@@ -156,7 +156,10 @@ fun AudioFxConfig.toCore(): PdAudioFxConfig = PdAudioFxConfig(
     trebleBoostLevel = trebleBoostLevel,
     volumeBoostPercent = volumeBoostPercent,
     leftRightBalance = leftRightBalance,
-    monoAudioEnabled = monoAudioEnabled
+    monoAudioEnabled = monoAudioEnabled,
+    dialogueClarityEnabled = dialogueClarityEnabled,
+    audioNormalizationEnabled = audioNormalizationEnabled,
+    noiseReductionEnabled = noiseReductionEnabled
 )
 
 fun GestureConfig.toCore(): PdGestureConfig = PdGestureConfig(
@@ -208,6 +211,7 @@ fun PlayerPreferences.toCorePlaybackUiConfig(): PdPlaybackUiConfig = PdPlaybackU
     toolbarShowPip = toolbarShowPip,
     playbackPinLockEnabled = privacy.playbackPinLockEnabled,
     hasPinConfigured = privacy.hasPinConfigured,
+    customSpeedPresets = customSpeedPresets,
     gestures = gestures.toCore(),
     subtitles = subtitles.toCore()
 )
@@ -221,6 +225,10 @@ fun PlaybackUiState.toCore(): PdPlaybackState = PdPlaybackState(
     positionMs = positionMs,
     durationMs = durationMs,
     playbackSpeed = playbackSpeed,
+    isTemporarySpeedActive = isTemporarySpeedActive,
+    temporarySpeedMultiplier = temporarySpeedMultiplier,
+    lastFrameStepPositionMs = lastFrameStepPositionMs,
+    lastFrameStepDeltaMs = lastFrameStepDeltaMs,
     repeatMode = repeatMode.toCore(),
     shuffleEnabled = shuffleEnabled,
     audioOnlyMode = audioOnlyMode,
@@ -232,6 +240,7 @@ fun PlaybackUiState.toCore(): PdPlaybackState = PdPlaybackState(
     audioTracks = audioTracks.map { it.toCore() },
     subtitleTracks = subtitleTracks.map { it.toCore() },
     activeSubtitleCues = activeSubtitleCues,
+    loadedSubtitleCues = loadedSubtitleCues,
     externalSubtitleUri = externalSubtitleUri,
     externalSubtitleLabel = externalSubtitleLabel,
     subtitleDelayMs = subtitleDelayMs,
@@ -252,6 +261,10 @@ fun PdPlaybackState.toApp(
     positionMs = positionMs,
     durationMs = durationMs,
     playbackSpeed = playbackSpeed,
+    isTemporarySpeedActive = isTemporarySpeedActive,
+    temporarySpeedMultiplier = temporarySpeedMultiplier,
+    lastFrameStepPositionMs = lastFrameStepPositionMs,
+    lastFrameStepDeltaMs = lastFrameStepDeltaMs,
     repeatMode = repeatMode.toApp(),
     shuffleEnabled = shuffleEnabled,
     audioOnlyMode = audioOnlyMode,
@@ -263,6 +276,7 @@ fun PdPlaybackState.toApp(
     audioTracks = audioTracks.map { it.toApp() },
     subtitleTracks = subtitleTracks.map { it.toApp() },
     activeSubtitleCues = activeSubtitleCues,
+    loadedSubtitleCues = loadedSubtitleCues,
     externalSubtitleUri = externalSubtitleUri,
     externalSubtitleLabel = externalSubtitleLabel,
     subtitleDelayMs = subtitleDelayMs,

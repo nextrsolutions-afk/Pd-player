@@ -19,6 +19,7 @@ import com.example.domain.model.PlayerThemeStyle
 import com.example.domain.model.PrivacyConfig
 import com.example.domain.model.SortField
 import com.example.domain.model.SortOrder
+import com.example.domain.model.StorageAndBackupConfig
 import com.example.domain.model.SubtitleStyleConfig
 import com.example.domain.model.ViewLayoutMode
 import kotlinx.coroutines.flow.Flow
@@ -51,6 +52,8 @@ class PreferencesRepository(private val context: Context) {
         val TB_AB_REPEAT = booleanPreferencesKey("tb_ab_repeat")
         val TB_AUDIO_ONLY = booleanPreferencesKey("tb_audio_only")
         val TB_PIP = booleanPreferencesKey("tb_pip")
+        val SCENE_DETECTION_ENABLED = booleanPreferencesKey("scene_detection_enabled")
+        val CUSTOM_SPEED_PRESETS = stringPreferencesKey("custom_speed_presets")
 
         val GESTURE_BRIGHTNESS = booleanPreferencesKey("gesture_brightness")
         val GESTURE_VOLUME = booleanPreferencesKey("gesture_volume")
@@ -83,6 +86,9 @@ class PreferencesRepository(private val context: Context) {
         val VOLUME_BOOST = intPreferencesKey("volume_boost")
         val BALANCE = floatPreferencesKey("balance")
         val MONO_AUDIO = booleanPreferencesKey("mono_audio")
+        val DIALOGUE_CLARITY = booleanPreferencesKey("dialogue_clarity")
+        val AUDIO_NORMALIZATION = booleanPreferencesKey("audio_normalization")
+        val NOISE_REDUCTION = booleanPreferencesKey("noise_reduction")
 
         val PIN_HASH = stringPreferencesKey("pin_hash")
         val PIN_SALT = stringPreferencesKey("pin_salt")
@@ -95,12 +101,30 @@ class PreferencesRepository(private val context: Context) {
         val APP_LOCK_TIMEOUT = intPreferencesKey("app_lock_timeout")
         val LOCKSCREEN_PRIVACY = booleanPreferencesKey("lockscreen_privacy")
         val PLAYBACK_PIN_LOCK = booleanPreferencesKey("playback_pin_lock")
+        val CONFIRM_BEFORE_SHARING = booleanPreferencesKey("confirm_before_sharing")
+
+        val MAX_CACHE_LIMIT_MB = intPreferencesKey("max_cache_limit_mb")
+        val AUTO_CLEAN_TEMP_CACHE = booleanPreferencesKey("auto_clean_temp_cache")
+        val LOG_RETENTION_DAYS = intPreferencesKey("log_retention_days")
+        val AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
+        val AUTO_BACKUP_FREQ_DAYS = intPreferencesKey("auto_backup_freq_days")
+        val AUTO_BACKUP_DEST_URI = stringPreferencesKey("auto_backup_dest_uri")
+        val LAST_BACKUP_TS_MS = longPreferencesKey("last_backup_ts_ms")
+        val LAST_BACKUP_STATUS = stringPreferencesKey("last_backup_status")
+        val LAST_BACKUP_CHECKSUM = stringPreferencesKey("last_backup_checksum")
     }
 
     val preferencesFlow: Flow<PlayerPreferences> = context.pdDataStore.data.map { prefs ->
         val bandsCsv = prefs[Keys.EQ_BANDS] ?: "0,0,0,0,0"
         val bandLevels = bandsCsv.split(",").mapNotNull { it.toIntOrNull() }
             .ifEmpty { listOf(0, 0, 0, 0, 0) }
+
+        val customSpeedPresets = (prefs[Keys.CUSTOM_SPEED_PRESETS] ?: "")
+            .split(",")
+            .mapNotNull { it.toFloatOrNull() }
+            .filter { it in 0.25f..4.0f }
+            .distinct()
+            .sorted()
 
         PlayerPreferences(
             decoderMode = enumOrDefault(prefs[Keys.DECODER_MODE], DecoderMode.AUTO),
@@ -114,7 +138,7 @@ class PreferencesRepository(private val context: Context) {
             batterySaverMode = prefs[Keys.BATTERY_SAVER] ?: false,
             lowMemoryMode = prefs[Keys.LOW_MEMORY] ?: false,
             themeStyle = enumOrDefault(prefs[Keys.THEME_STYLE], PlayerThemeStyle.MIDNIGHT_CINEMA),
-            viewLayoutMode = enumOrDefault(prefs[Keys.VIEW_LAYOUT], ViewLayoutMode.LIST),
+            viewLayoutMode = enumOrDefault(prefs[Keys.VIEW_LAYOUT], ViewLayoutMode.GRID),
             sortField = enumOrDefault(prefs[Keys.SORT_FIELD], SortField.DATE),
             sortOrder = enumOrDefault(prefs[Keys.SORT_ORDER], SortOrder.DESC),
             showHiddenFolders = prefs[Keys.SHOW_HIDDEN_FOLDERS] ?: false,
@@ -123,6 +147,8 @@ class PreferencesRepository(private val context: Context) {
             toolbarShowAbRepeat = prefs[Keys.TB_AB_REPEAT] ?: true,
             toolbarShowAudioOnly = prefs[Keys.TB_AUDIO_ONLY] ?: true,
             toolbarShowPip = prefs[Keys.TB_PIP] ?: true,
+            sceneDetectionEnabled = prefs[Keys.SCENE_DETECTION_ENABLED] ?: true,
+            customSpeedPresets = customSpeedPresets,
             gestures = GestureConfig(
                 swipeBrightnessEnabled = prefs[Keys.GESTURE_BRIGHTNESS] ?: true,
                 swipeVolumeEnabled = prefs[Keys.GESTURE_VOLUME] ?: true,
@@ -156,7 +182,10 @@ class PreferencesRepository(private val context: Context) {
                 trebleBoostLevel = prefs[Keys.TREBLE_BOOST] ?: 0,
                 volumeBoostPercent = prefs[Keys.VOLUME_BOOST] ?: 0,
                 leftRightBalance = prefs[Keys.BALANCE] ?: 0f,
-                monoAudioEnabled = prefs[Keys.MONO_AUDIO] ?: false
+                monoAudioEnabled = prefs[Keys.MONO_AUDIO] ?: false,
+                dialogueClarityEnabled = prefs[Keys.DIALOGUE_CLARITY] ?: false,
+                audioNormalizationEnabled = prefs[Keys.AUDIO_NORMALIZATION] ?: false,
+                noiseReductionEnabled = prefs[Keys.NOISE_REDUCTION] ?: false
             ),
             privacy = PrivacyConfig(
                 hasPinConfigured = !prefs[Keys.PIN_HASH].isNullOrEmpty(),
@@ -166,7 +195,19 @@ class PreferencesRepository(private val context: Context) {
                 lockScreenPrivacyEnabled = prefs[Keys.LOCKSCREEN_PRIVACY] ?: false,
                 playbackPinLockEnabled = prefs[Keys.PLAYBACK_PIN_LOCK] ?: false,
                 failedPinAttempts = prefs[Keys.FAILED_PIN_ATTEMPTS] ?: 0,
-                pinLockoutUntilMs = prefs[Keys.PIN_LOCKOUT_UNTIL_MS] ?: 0L
+                pinLockoutUntilMs = prefs[Keys.PIN_LOCKOUT_UNTIL_MS] ?: 0L,
+                confirmBeforeSharingFiles = prefs[Keys.CONFIRM_BEFORE_SHARING] ?: true
+            ),
+            management = StorageAndBackupConfig(
+                maxCacheLimitMb = prefs[Keys.MAX_CACHE_LIMIT_MB] ?: 256,
+                autoCleanTempCache = prefs[Keys.AUTO_CLEAN_TEMP_CACHE] ?: true,
+                activityLogRetentionDays = prefs[Keys.LOG_RETENTION_DAYS] ?: 30,
+                autoBackupEnabled = prefs[Keys.AUTO_BACKUP_ENABLED] ?: false,
+                autoBackupFrequencyDays = prefs[Keys.AUTO_BACKUP_FREQ_DAYS] ?: 7,
+                autoBackupDestinationUri = prefs[Keys.AUTO_BACKUP_DEST_URI]?.takeIf { it.isNotBlank() },
+                lastBackupTimestampMs = prefs[Keys.LAST_BACKUP_TS_MS] ?: 0L,
+                lastBackupStatus = prefs[Keys.LAST_BACKUP_STATUS] ?: "Never",
+                lastBackupChecksum = prefs[Keys.LAST_BACKUP_CHECKSUM] ?: ""
             )
         )
     }
@@ -207,7 +248,8 @@ class PreferencesRepository(private val context: Context) {
         toolbarShowFrameStep: Boolean? = null,
         toolbarShowAbRepeat: Boolean? = null,
         toolbarShowAudioOnly: Boolean? = null,
-        toolbarShowPip: Boolean? = null
+        toolbarShowPip: Boolean? = null,
+        sceneDetectionEnabled: Boolean? = null
     ) {
         context.pdDataStore.edit { p ->
             themeStyle?.let { p[Keys.THEME_STYLE] = it.name }
@@ -220,6 +262,33 @@ class PreferencesRepository(private val context: Context) {
             toolbarShowAbRepeat?.let { p[Keys.TB_AB_REPEAT] = it }
             toolbarShowAudioOnly?.let { p[Keys.TB_AUDIO_ONLY] = it }
             toolbarShowPip?.let { p[Keys.TB_PIP] = it }
+            sceneDetectionEnabled?.let { p[Keys.SCENE_DETECTION_ENABLED] = it }
+        }
+    }
+
+    suspend fun saveCustomSpeedPreset(speed: Float) {
+        val rounded = kotlin.math.round(speed.coerceIn(0.25f, 4.0f) * 100f) / 100f
+        context.pdDataStore.edit { p ->
+            val current = p[Keys.CUSTOM_SPEED_PRESETS]
+                ?.split(",")
+                ?.mapNotNull { it.trim().toFloatOrNull() }
+                ?.toMutableList()
+                ?: mutableListOf()
+            if (current.none { kotlin.math.abs(it - rounded) < 0.01f }) {
+                current.add(rounded)
+                p[Keys.CUSTOM_SPEED_PRESETS] = current.sorted().take(8).joinToString(",") { "%.2f".format(it) }
+            }
+        }
+    }
+
+    suspend fun removeCustomSpeedPreset(speed: Float) {
+        context.pdDataStore.edit { p ->
+            val current = p[Keys.CUSTOM_SPEED_PRESETS]
+                ?.split(",")
+                ?.mapNotNull { it.trim().toFloatOrNull() }
+                ?.filterNot { kotlin.math.abs(it - speed) < 0.01f }
+                ?: emptyList()
+            p[Keys.CUSTOM_SPEED_PRESETS] = current.joinToString(",") { "%.2f".format(it) }
         }
     }
 
@@ -264,6 +333,9 @@ class PreferencesRepository(private val context: Context) {
             p[Keys.VOLUME_BOOST] = config.volumeBoostPercent
             p[Keys.BALANCE] = config.leftRightBalance
             p[Keys.MONO_AUDIO] = config.monoAudioEnabled
+            p[Keys.DIALOGUE_CLARITY] = config.dialogueClarityEnabled
+            p[Keys.AUDIO_NORMALIZATION] = config.audioNormalizationEnabled
+            p[Keys.NOISE_REDUCTION] = config.noiseReductionEnabled
         }
     }
 
@@ -324,7 +396,8 @@ class PreferencesRepository(private val context: Context) {
         biometricEnabled: Boolean? = null,
         appLockTimeoutSeconds: Int? = null,
         lockScreenPrivacyEnabled: Boolean? = null,
-        playbackPinLockEnabled: Boolean? = null
+        playbackPinLockEnabled: Boolean? = null,
+        confirmBeforeSharingFiles: Boolean? = null
     ) {
         context.pdDataStore.edit { p ->
             appLockEnabled?.let { p[Keys.APP_LOCK_ENABLED] = it }
@@ -332,6 +405,36 @@ class PreferencesRepository(private val context: Context) {
             appLockTimeoutSeconds?.let { p[Keys.APP_LOCK_TIMEOUT] = it }
             lockScreenPrivacyEnabled?.let { p[Keys.LOCKSCREEN_PRIVACY] = it }
             playbackPinLockEnabled?.let { p[Keys.PLAYBACK_PIN_LOCK] = it }
+            confirmBeforeSharingFiles?.let { p[Keys.CONFIRM_BEFORE_SHARING] = it }
+        }
+    }
+
+    suspend fun updateManagementSettings(
+        maxCacheLimitMb: Int? = null,
+        autoCleanTempCache: Boolean? = null,
+        activityLogRetentionDays: Int? = null,
+        autoBackupEnabled: Boolean? = null,
+        autoBackupFrequencyDays: Int? = null,
+        autoBackupDestinationUri: String? = null,
+        clearBackupDestinationUri: Boolean = false,
+        lastBackupTimestampMs: Long? = null,
+        lastBackupStatus: String? = null,
+        lastBackupChecksum: String? = null
+    ) {
+        context.pdDataStore.edit { p ->
+            maxCacheLimitMb?.let { p[Keys.MAX_CACHE_LIMIT_MB] = it.coerceIn(32, 4096) }
+            autoCleanTempCache?.let { p[Keys.AUTO_CLEAN_TEMP_CACHE] = it }
+            activityLogRetentionDays?.let { p[Keys.LOG_RETENTION_DAYS] = it.coerceIn(1, 365) }
+            autoBackupEnabled?.let { p[Keys.AUTO_BACKUP_ENABLED] = it }
+            autoBackupFrequencyDays?.let { p[Keys.AUTO_BACKUP_FREQ_DAYS] = it.coerceIn(1, 90) }
+            if (clearBackupDestinationUri) {
+                p.remove(Keys.AUTO_BACKUP_DEST_URI)
+            } else if (autoBackupDestinationUri != null) {
+                p[Keys.AUTO_BACKUP_DEST_URI] = autoBackupDestinationUri
+            }
+            lastBackupTimestampMs?.let { p[Keys.LAST_BACKUP_TS_MS] = it }
+            lastBackupStatus?.let { p[Keys.LAST_BACKUP_STATUS] = it }
+            lastBackupChecksum?.let { p[Keys.LAST_BACKUP_CHECKSUM] = it }
         }
     }
 

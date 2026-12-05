@@ -126,6 +126,9 @@ interface PrivateMediaDao {
     @Query("SELECT * FROM private_media ORDER BY addedAt DESC")
     fun getAllPrivateMedia(): Flow<List<PrivateMediaEntity>>
 
+    @Query("SELECT * FROM private_media ORDER BY addedAt DESC")
+    suspend fun getAllPrivateMediaList(): List<PrivateMediaEntity>
+
     @Query("SELECT * FROM private_media WHERE id = :id LIMIT 1")
     suspend fun getPrivateMediaById(id: Long): PrivateMediaEntity?
 
@@ -185,4 +188,70 @@ interface NetworkStreamHistoryDao {
 
     @Query("DELETE FROM network_stream_history WHERE url = :url")
     suspend fun deleteStream(url: String)
+}
+
+@Dao
+interface MediaCategoryOverrideDao {
+    @Query("SELECT * FROM media_category_overrides")
+    fun observeAllOverrides(): Flow<List<MediaCategoryOverrideEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertOverride(entry: MediaCategoryOverrideEntity)
+
+    @Query("DELETE FROM media_category_overrides WHERE uri = :uri")
+    suspend fun deleteOverride(uri: String)
+}
+
+@Dao
+interface ActivityLogDao {
+    @Query("SELECT * FROM activity_logs ORDER BY timestampMs DESC, id DESC LIMIT :limit")
+    fun observeRecentLogs(limit: Int = 300): Flow<List<ActivityLogEntity>>
+
+    @Query("SELECT * FROM activity_logs ORDER BY timestampMs DESC, id DESC")
+    suspend fun getAllLogs(): List<ActivityLogEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertLog(entry: ActivityLogEntity): Long
+
+    @Query("DELETE FROM activity_logs WHERE timestampMs < :cutoffMs")
+    suspend fun deleteOlderThan(cutoffMs: Long): Int
+
+    @Query("DELETE FROM activity_logs")
+    suspend fun clearAll()
+}
+
+@Dao
+interface BackupRecordDao {
+    @Query("SELECT * FROM backup_records ORDER BY createdAtMs DESC, id DESC")
+    fun observeAllRecords(): Flow<List<BackupRecordEntity>>
+
+    @Query("SELECT * FROM backup_records WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): BackupRecordEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRecord(record: BackupRecordEntity): Long
+
+    @Query("UPDATE backup_records SET status = :status WHERE id = :id")
+    suspend fun updateStatus(id: Long, status: String)
+
+    @Query("DELETE FROM backup_records WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface PickedFileBookmarkDao {
+    @Query("SELECT * FROM picked_file_bookmarks ORDER BY addedAtMs DESC")
+    fun observeAllBookmarks(): Flow<List<PickedFileBookmarkEntity>>
+
+    @Query("SELECT * FROM picked_file_bookmarks ORDER BY addedAtMs DESC")
+    suspend fun getAllBookmarks(): List<PickedFileBookmarkEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBookmark(bookmark: PickedFileBookmarkEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(bookmarks: List<PickedFileBookmarkEntity>)
+
+    @Query("DELETE FROM picked_file_bookmarks WHERE uri = :uri")
+    suspend fun deleteBookmark(uri: String)
 }

@@ -7,10 +7,14 @@ import coil.ImageLoader
 import coil.decode.VideoFrameDecoder
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.example.data.local.backup.AppBackupManager
 import com.example.data.local.db.PdPlayerDatabase
+import com.example.data.local.diagnostics.ActivityLogger
 import com.example.data.local.preferences.PreferencesRepository
 import com.example.data.local.scanner.FileOperationsManager
 import com.example.data.local.scanner.MediaStoreScanner
+import com.example.data.local.scanner.PersonalFileManager
+import com.example.data.local.storage.StorageManager
 import com.example.data.local.vault.PrivacyVaultManager
 import com.example.data.repository.MediaLibraryRepository
 import com.example.domain.model.AudioFxConfig
@@ -51,13 +55,37 @@ class AppContainer(application: Application) {
         videoSettingsDao = database.videoSettingsDao(),
         recentlyDeletedDao = database.recentlyDeletedDao(),
         eqProfileDao = database.customEqProfileDao(),
-        streamHistoryDao = database.networkStreamHistoryDao()
+        streamHistoryDao = database.networkStreamHistoryDao(),
+        categoryOverrideDao = database.mediaCategoryOverrideDao()
     )
 
     val privacyVaultManager = PrivacyVaultManager(
         context = application,
         privateMediaDao = database.privateMediaDao(),
         preferencesRepository = preferencesRepository
+    )
+
+    val activityLogger = ActivityLogger(database.activityLogDao())
+
+    val personalFileManager = PersonalFileManager(
+        context = application,
+        bookmarkDao = database.pickedFileBookmarkDao(),
+        fileOps = fileOperationsManager,
+        activityLogger = activityLogger
+    )
+
+    val storageManager = StorageManager(
+        context = application,
+        recentlyDeletedDao = database.recentlyDeletedDao(),
+        activityLogger = activityLogger
+    )
+
+    val appBackupManager = AppBackupManager(
+        context = application,
+        database = database,
+        preferencesRepository = preferencesRepository,
+        privacyVaultManager = privacyVaultManager,
+        activityLogger = activityLogger
     )
 
     val subtitleEngine: SubtitleEngine by lazy { SubtitleEngine(application) }

@@ -22,6 +22,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import kotlinx.coroutines.CoroutineScope
@@ -50,7 +51,8 @@ import kotlinx.coroutines.withContext
 class PdPlayerController(
     context: Context,
     private val config: PdPlayerConfig = PdPlayerConfig(),
-    private val externalPlayerProvider: (suspend () -> Player)? = null
+    private val externalPlayerProvider: (suspend () -> Player)? = null,
+    private val onSetExactSeekMode: ((Boolean) -> Unit)? = null
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -88,6 +90,9 @@ class PdPlayerController(
     private var ownsPlayerInstance: Boolean = false
     private var positionTickerJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var restoreSeekParamsJob: Job? = null
+    private var savedSeekParameters: SeekParameters = SeekParameters.DEFAULT
+    private var exactSeekApplied: Boolean = false
     private var isReleased = false
 
     private val playerListener = object : Player.Listener {
@@ -122,6 +127,7 @@ class PdPlayerController(
                     abRepeatStartMs = null,
                     abRepeatEndMs = null,
                     activeSubtitleCues = emptyList(),
+                    loadedSubtitleCues = emptyList(),
                     error = null
                 )
             }
@@ -372,11 +378,19 @@ class PdPlayerController(
         scope.launch {
             decoderMode?.let { activeDecoderMode = it }
             val startIdx = queue.indexOfFirst { it.uri == item.uri }.coerceAtLeast(0)
+            var initialLoadedCues: List<PdSubtitleCueItem> = emptyList()
             val mediaItems = withContext(Dispatchers.IO) {
                 queue.mapIndexed { idx, qItem ->
                     val subConfig = if (idx == startIdx && externalSubtitleUri != null) {
-                        subtitleEngine.prepareExternalSubtitle(externalSubtitleUri, subtitleEncoding, subtitleDelayMs)
-                            .getOrNull()?.config
+                        val prepResult = subtitleEngine.prepareExternalSubtitle(
+                            externalSubtitleUri,
+                            subtitleEncoding,
+                            subtitleDelayMs
+                        ).getOrNull()
+                        if (prepResult != null) {
+                            initialLoadedCues = prepResult.parsedCues
+                        }
+                        prepResult?.config
                     } else null
                     buildMedia3Item(qItem, subConfig)
                 }
@@ -390,12 +404,17 @@ class PdPlayerController(
                     currentIndex = startIdx,
                     audioOnlyMode = audioOnly,
                     playbackSpeed = resolvedSpeed,
+                    isTemporarySpeedActive = false,
+                    temporarySpeedMultiplier = null,
+                    lastFrameStepPositionMs = null,
+                    lastFrameStepDeltaMs = null,
                     aspectRatioMode = aspectRatioMode ?: it.aspectRatioMode,
                     decoderMode = decoderMode ?: it.decoderMode,
                     rotationDegrees = rotationDegrees ?: it.rotationDegrees,
                     subtitleDelayMs = subtitleDelayMs,
                     externalSubtitleUri = externalSubtitleUri,
                     externalSubtitleLabel = externalSubtitleUri?.lastPathSegment,
+                    loadedSubtitleCues = initialLoadedCues,
                     abRepeatStartMs = null,
                     abRepeatEndMs = null,
                     error = null
@@ -414,7 +433,7 @@ class PdPlayerController(
                     }
                     syncPauseAtEndOfMediaItems(player)
                     player.setMediaItems(mediaItems, startIdx, startPositionMs.coerceAtLeast(0L))
-                    player.playbackParameters = PlaybackParameters(resolvedSpeed)
+                    player.playbackParameters = PlaybackParameters(resolvedSpeed, 1.0f)
                     player.prepare()
                     player.playWhenReady = autoPlay
                 }
@@ -426,7 +445,37 @@ class PdPlayerController(
         }
     }
 
+    private fun enableExactSeekTemporarily(p: Player) {
+        restoreSeekParamsJob?.cancel()
+        if (!exactSeekApplied) {
+            if (p is ExoPlayer) {
+                savedSeekParameters = p.seekParameters
+                p.setSeekParameters(SeekParameters.EXACT)
+            } else {
+                onSetExactSeekMode?.invoke(true)
+            }
+            exactSeekApplied = true
+        }
+        restoreSeekParamsJob = scope.launch {
+            delay(700L)
+            restoreNormalSeekParameters(p)
+        }
+    }
+
+    private fun restoreNormalSeekParameters(p: Player?) {
+        restoreSeekParamsJob?.cancel()
+        restoreSeekParamsJob = null
+        if (!exactSeekApplied) return
+        if (p is ExoPlayer) {
+            p.setSeekParameters(savedSeekParameters)
+        } else {
+            onSetExactSeekMode?.invoke(false)
+        }
+        exactSeekApplied = false
+    }
+
     fun play() {
+        restoreNormalSeekParameters(managedPlayer)
         managedPlayer?.play()
     }
 
@@ -436,12 +485,18 @@ class PdPlayerController(
 
     fun togglePlayPause() {
         withManagedOrExternalPlayer { p ->
-            if (p.isPlaying) p.pause() else p.play()
+            if (p.isPlaying) {
+                p.pause()
+            } else {
+                restoreNormalSeekParameters(p)
+                p.play()
+            }
         }
     }
 
     fun seekTo(positionMs: Long) {
         withManagedOrExternalPlayer { p ->
+            restoreNormalSeekParameters(p)
             val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
             p.seekTo(positionMs.coerceIn(0L, dur))
         }
@@ -449,6 +504,7 @@ class PdPlayerController(
 
     fun seekBy(deltaMs: Long) {
         withManagedOrExternalPlayer { p ->
+            restoreNormalSeekParameters(p)
             val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
             p.seekTo((p.currentPosition + deltaMs).coerceIn(0L, dur))
         }
@@ -457,12 +513,22 @@ class PdPlayerController(
     fun stepFrame(forward: Boolean) {
         withManagedOrExternalPlayer { p ->
             if (p.isPlaying) p.pause()
-            val step = computeFrameStepMs(_decoderTelemetry.value.frameRate)
+            enableExactSeekTemporarily(p)
+            val fps = _decoderTelemetry.value.frameRate
+            val step = computeFrameStepMs(fps)
             val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
             val target = if (forward) (p.currentPosition + step).coerceAtMost(dur)
             else (p.currentPosition - step).coerceAtLeast(0L)
+            val signedDelta = if (forward) step else -step
             p.seekTo(target)
-            _events.tryEmit(PdPlayerEvent.FrameStepped(forward, target))
+            _state.update {
+                it.copy(
+                    positionMs = target,
+                    lastFrameStepPositionMs = target,
+                    lastFrameStepDeltaMs = signedDelta
+                )
+            }
+            _events.tryEmit(PdPlayerEvent.FrameStepped(forward, target, step, fps))
         }
     }
 
@@ -500,14 +566,41 @@ class PdPlayerController(
     }
 
     fun setPlaybackSpeed(speed: Float) {
-        val clamped = speed.coerceIn(0.25f, 4.0f)
-        _state.update { it.copy(playbackSpeed = clamped) }
-        withManagedOrExternalPlayer { it.playbackParameters = PlaybackParameters(clamped) }
+        val rounded = (kotlin.math.round(speed * 100f) / 100f).coerceIn(0.25f, 4.0f)
+        _state.update {
+            it.copy(
+                playbackSpeed = rounded,
+                isTemporarySpeedActive = false,
+                temporarySpeedMultiplier = null
+            )
+        }
+        withManagedOrExternalPlayer { it.playbackParameters = PlaybackParameters(rounded, 1.0f) }
+    }
+
+    fun stepPlaybackSpeed(delta: Float) {
+        setPlaybackSpeed(_state.value.playbackSpeed + delta)
     }
 
     fun setTemporarySpeed(speed: Float?) {
-        val target = (speed ?: _state.value.playbackSpeed).coerceIn(0.25f, 4.0f)
-        managedPlayer?.playbackParameters = PlaybackParameters(target)
+        if (speed != null) {
+            val temp = (kotlin.math.round(speed * 100f) / 100f).coerceIn(0.25f, 4.0f)
+            _state.update {
+                it.copy(
+                    isTemporarySpeedActive = true,
+                    temporarySpeedMultiplier = temp
+                )
+            }
+            managedPlayer?.playbackParameters = PlaybackParameters(temp, 1.0f)
+        } else {
+            val base = _state.value.playbackSpeed.coerceIn(0.25f, 4.0f)
+            _state.update {
+                it.copy(
+                    isTemporarySpeedActive = false,
+                    temporarySpeedMultiplier = null
+                )
+            }
+            managedPlayer?.playbackParameters = PlaybackParameters(base, 1.0f)
+        }
     }
 
     fun setRepeatMode(option: PdRepeatMode) {
@@ -608,7 +701,8 @@ class PdPlayerController(
             _state.update {
                 it.copy(
                     externalSubtitleUri = uri,
-                    externalSubtitleLabel = result.config.label ?: uri.lastPathSegment
+                    externalSubtitleLabel = result.config.label ?: uri.lastPathSegment,
+                    loadedSubtitleCues = result.parsedCues
                 )
             }
             withManagedOrExternalPlayer { p ->
@@ -633,6 +727,56 @@ class PdPlayerController(
         val extUri = _state.value.externalSubtitleUri
         if (extUri != null) {
             scope.launch { attachExternalSubtitle(extUri, encodingCharset) }
+        }
+    }
+
+    suspend fun applySubtitleCues(
+        cues: List<PdSubtitleCueItem>,
+        label: String = "Edited Subtitles"
+    ): Result<Uri> = runCatching {
+        val outFile = withContext(Dispatchers.IO) {
+            subtitleEngine.writeTempVttFromCues(cues, delayMs = 0L)
+        }
+        val vttUri = Uri.fromFile(outFile)
+        _state.update {
+            it.copy(
+                subtitleDelayMs = 0L,
+                externalSubtitleUri = vttUri,
+                externalSubtitleLabel = label,
+                loadedSubtitleCues = cues
+            )
+        }
+        val item = _state.value.currentItem ?: return@runCatching vttUri
+        val config = MediaItem.SubtitleConfiguration.Builder(vttUri)
+            .setMimeType(androidx.media3.common.MimeTypes.TEXT_VTT)
+            .setLanguage("und")
+            .setLabel(label)
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+            .build()
+        withManagedOrExternalPlayer { p ->
+            val idx = p.currentMediaItemIndex.coerceAtLeast(0)
+            val pos = p.currentPosition
+            val wasPlaying = p.isPlaying
+            val updatedItem = buildMedia3Item(item, config)
+            p.replaceMediaItem(idx, updatedItem)
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .build()
+            p.seekTo(idx, pos)
+            p.prepare()
+            p.playWhenReady = wasPlaying
+        }
+        vttUri
+    }
+
+    fun exportLoadedSubtitles(format: String): String? {
+        val state = _state.value
+        val cues = state.loadedSubtitleCues
+        if (cues.isEmpty()) return null
+        return if (format.equals("srt", ignoreCase = true)) {
+            PdSubtitleConverter.cuesToSrt(cues, state.subtitleDelayMs)
+        } else {
+            PdSubtitleConverter.cuesToWebVtt(cues, state.subtitleDelayMs)
         }
     }
 
@@ -703,6 +847,7 @@ class PdPlayerController(
                 positionMs = 0L,
                 durationMs = 0L,
                 activeSubtitleCues = emptyList(),
+                loadedSubtitleCues = emptyList(),
                 externalSubtitleUri = null,
                 externalSubtitleLabel = null,
                 abRepeatStartMs = null,
@@ -719,6 +864,8 @@ class PdPlayerController(
     fun release() {
         if (isReleased) return
         isReleased = true
+        restoreSeekParamsJob?.cancel()
+        restoreSeekParamsJob = null
         positionTickerJob?.cancel()
         positionTickerJob = null
         sleepTimerJob?.cancel()
@@ -824,16 +971,25 @@ class PdPlayerController(
         item: PdMediaItem,
         subtitleConfig: MediaItem.SubtitleConfiguration? = null
     ): MediaItem {
+        val isPrivateMedia = item.isPrivate || item.uri.scheme == "pdvault"
+        val metadata = if (isPrivateMedia) {
+            MediaMetadata.Builder()
+                .setTitle("Protected Media")
+                .setArtist("Private Vault")
+                .setIsBrowsable(false)
+                .setIsPlayable(true)
+                .build()
+        } else {
+            MediaMetadata.Builder()
+                .setTitle(item.title)
+                .setArtist(item.artist ?: item.folderName)
+                .setAlbumTitle(item.album)
+                .build()
+        }
         val builder = MediaItem.Builder()
             .setUri(item.uri)
             .setMediaId(item.uri.toString())
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(item.title)
-                    .setArtist(item.artist ?: item.folderName)
-                    .setAlbumTitle(item.album)
-                    .build()
-            )
+            .setMediaMetadata(metadata)
         if (subtitleConfig != null) {
             builder.setSubtitleConfigurations(listOf(subtitleConfig))
         }

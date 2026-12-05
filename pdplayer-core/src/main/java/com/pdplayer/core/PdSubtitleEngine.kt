@@ -18,7 +18,8 @@ data class PdSubtitleCueItem(
 data class PdSubtitlePreparationResult(
     val config: MediaItem.SubtitleConfiguration,
     val formatLabel: String,
-    val warningMessage: String? = null
+    val warningMessage: String? = null,
+    val parsedCues: List<PdSubtitleCueItem> = emptyList()
 )
 
 object PdSubtitleConverter {
@@ -70,6 +71,91 @@ object PdSubtitleConverter {
         }
         return sb.toString()
     }
+
+    fun cuesToSrt(cues: List<PdSubtitleCueItem>, delayMs: Long = 0L): String {
+        val sb = StringBuilder()
+        var index = 1
+        cues.forEach { cue ->
+            val start = (cue.startMs + delayMs).coerceAtLeast(0L)
+            val end = (cue.endMs + delayMs).coerceAtLeast(start + 200L)
+            if (cue.text.isNotBlank()) {
+                sb.append(index++).append('\n')
+                sb.append(formatSrtTime(start)).append(" --> ").append(formatSrtTime(end)).append('\n')
+                sb.append(cue.text.trim()).append("\n\n")
+            }
+        }
+        return sb.toString()
+    }
+
+    fun shiftCues(cues: List<PdSubtitleCueItem>, deltaMs: Long): List<PdSubtitleCueItem> {
+        if (deltaMs == 0L) return cues
+        return cues.map { cue ->
+            val start = (cue.startMs + deltaMs).coerceAtLeast(0L)
+            val end = (cue.endMs + deltaMs).coerceAtLeast(start + 200L)
+            cue.copy(startMs = start, endMs = end)
+        }
+    }
+
+    fun rescaleCues(
+        cues: List<PdSubtitleCueItem>,
+        anchor1SubMs: Long,
+        anchor1TargetMs: Long,
+        anchor2SubMs: Long,
+        anchor2TargetMs: Long
+    ): List<PdSubtitleCueItem> {
+        val subSpan = (anchor2SubMs - anchor1SubMs).toDouble()
+        if (subSpan <= 500.0) {
+            return shiftCues(cues, anchor1TargetMs - anchor1SubMs)
+        }
+        val targetSpan = (anchor2TargetMs - anchor1TargetMs).coerceAtLeast(500L).toDouble()
+        val scale = (targetSpan / subSpan).coerceIn(0.5, 2.0)
+        return cues.map { cue ->
+            val s = kotlin.math.round(anchor1TargetMs + (cue.startMs - anchor1SubMs) * scale).toLong().coerceAtLeast(0L)
+            val e = kotlin.math.round(anchor1TargetMs + (cue.endMs - anchor1SubMs) * scale).toLong().coerceAtLeast(s + 200L)
+            cue.copy(startMs = s, endMs = e)
+        }
+    }
+
+    fun searchCues(cues: List<PdSubtitleCueItem>, query: String): List<PdSubtitleCueItem> {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return cues
+        return cues.filter { it.text.lowercase().contains(q) }
+    }
+
+    fun scoreSubtitleMatch(videoBaseName: String, subtitleFileName: String): Int {
+        val ext = detectFormat(subtitleFileName)
+        if (ext !in SUPPORTED_EXTENSIONS || ext == "txt") {
+            if (ext != "txt") return 0
+        }
+        val subBase = subtitleFileName.substringBeforeLast('.').trim()
+        if (subBase.equals(videoBaseName.trim(), ignoreCase = true)) return 100
+
+        // Common language suffix pattern: MovieTitle.en / MovieTitle_eng / MovieTitle.ur
+        val withoutLang = subBase.replace(Regex("""(?i)[._\-](?:en|eng|ur|urd|hi|hin|es|spa|fr|fre|de|ger|ar|ara|ja|jpn|ko|kor|zh|chi|pt|por|ru|rus|forced|sdh|cc)$"""), "")
+        if (withoutLang.equals(videoBaseName.trim(), ignoreCase = true)) return 90
+
+        val normVideo = normalizeName(videoBaseName)
+        val normSub = normalizeName(withoutLang)
+        if (normVideo.isEmpty() || normSub.isEmpty()) return 0
+        if (normVideo == normSub) return 82
+        if (normSub.startsWith(normVideo) || normVideo.startsWith(normSub)) {
+            val minLen = minOf(normVideo.length, normSub.length)
+            if (minLen >= 6) return 68
+        }
+
+        val vTokens = tokenize(videoBaseName)
+        val sTokens = tokenize(withoutLang)
+        if (vTokens.isEmpty() || sTokens.isEmpty()) return 0
+        val overlap = vTokens.intersect(sTokens).size
+        val ratio = overlap.toDouble() / maxOf(vTokens.size, sTokens.size).toDouble()
+        return if (overlap >= 2 && ratio >= 0.65) (45 + (ratio * 25).toInt()) else 0
+    }
+
+    private fun normalizeName(raw: String): String =
+        raw.lowercase().replace(Regex("""[^a-z0-9]"""), "")
+
+    private fun tokenize(raw: String): Set<String> =
+        raw.lowercase().split(Regex("""[^a-z0-9]+""")).filter { it.length >= 2 }.toSet()
 
     fun parseSrt(raw: String): List<PdSubtitleCueItem> {
         val blocks = raw.removePrefix("\uFEFF")
@@ -279,25 +365,94 @@ object PdSubtitleConverter {
         return "%02d:%02d:%02d.%03d".format(h, m, s, remMs)
     }
 
+    private fun formatSrtTime(ms: Long): String {
+        val totalSec = ms / 1000L
+        val remMs = ms % 1000L
+        val h = totalSec / 3600L
+        val m = (totalSec % 3600L) / 60L
+        val s = totalSec % 60L
+        return "%02d:%02d:%02d,%03d".format(h, m, s, remMs)
+    }
+
     private fun String.stripHtmlBasic(): String =
         replace(Regex("""<[^>]+>"""), "").trim()
 }
 
 class PdSubtitleEngine(private val context: Context) {
 
-    fun findMatchingExternalSubtitle(absolutePath: String?): Uri? {
+    fun findMatchingExternalSubtitle(
+        absolutePath: String?,
+        displayName: String? = null,
+        title: String? = null
+    ): Uri? {
         val absPath = absolutePath ?: return null
         val videoFile = File(absPath)
         val parent = videoFile.parentFile ?: return null
         if (!parent.exists() || !parent.canRead()) return null
-        val baseName = videoFile.nameWithoutExtension
-        val candidates = parent.listFiles() ?: return null
-        val match = candidates.firstOrNull { file ->
-            file.isFile &&
-                file.nameWithoutExtension.equals(baseName, ignoreCase = true) &&
-                PdSubtitleConverter.detectFormat(file.name) in PdSubtitleConverter.SUPPORTED_EXTENSIONS
+        val candidateBaseNames = listOfNotNull(
+            videoFile.nameWithoutExtension.takeIf { it.isNotBlank() },
+            displayName?.substringBeforeLast('.')?.takeIf { it.isNotBlank() },
+            title?.takeIf { it.isNotBlank() }
+        ).distinct()
+
+        val searchDirs = buildList {
+            add(parent)
+            listOf("Subs", "subs", "Subtitles", "subtitles").forEach { subFolder ->
+                val dir = File(parent, subFolder)
+                if (dir.exists() && dir.isDirectory && dir.canRead()) add(dir)
+            }
         }
-        return match?.let { Uri.fromFile(it) }
+
+        val candidates = searchDirs
+            .flatMap { dir -> dir.listFiles()?.toList().orEmpty() }
+            .filter { file ->
+                file.isFile &&
+                    PdSubtitleConverter.detectFormat(file.name) in PdSubtitleConverter.SUPPORTED_EXTENSIONS
+            }
+
+        val bestMatch = candidates
+            .mapNotNull { file ->
+                val ext = PdSubtitleConverter.detectFormat(file.name)
+                if (ext == "idx") return@mapNotNull null
+                val score = candidateBaseNames.maxOfOrNull { base ->
+                    PdSubtitleConverter.scoreSubtitleMatch(base, file.name)
+                } ?: 0
+                if (score >= 45) score to file else null
+            }
+            .sortedWith(
+                compareByDescending<Pair<Int, File>> { it.first }
+                    .thenBy { if (PdSubtitleConverter.detectFormat(it.second.name) == "txt") 1 else 0 }
+            )
+            .firstOrNull()?.second
+
+        return bestMatch?.let { Uri.fromFile(it) }
+    }
+
+    fun loadExternalSubtitleCues(
+        uri: Uri,
+        encodingCharset: String = "UTF-8"
+    ): Result<List<PdSubtitleCueItem>> = runCatching {
+        val fileName = resolveFileName(uri)
+        val ext = PdSubtitleConverter.detectFormat(fileName)
+        if (ext == "idx") {
+            throw IllegalArgumentException("VobSub .idx bitmap indices are not text subtitles.")
+        }
+        if (ext !in PdSubtitleConverter.SUPPORTED_EXTENSIONS) {
+            throw IllegalArgumentException("Unsupported subtitle format: .$ext")
+        }
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw IllegalStateException("Cannot open subtitle file")
+        val charset = runCatching { Charset.forName(encodingCharset) }.getOrDefault(Charsets.UTF_8)
+        val rawText = String(bytes, charset).removePrefix("\uFEFF")
+        PdSubtitleConverter.parseToCues(rawText, ext)
+    }
+
+    fun writeTempVttFromCues(cues: List<PdSubtitleCueItem>, delayMs: Long = 0L): File {
+        val cacheDir = File(context.cacheDir, "subtitles").apply { if (!exists()) mkdirs() }
+        val vttText = PdSubtitleConverter.cuesToWebVtt(cues, delayMs)
+        val outFile = File(cacheDir, "sub_edited_${System.currentTimeMillis()}.vtt")
+        outFile.writeText(vttText, Charsets.UTF_8)
+        return outFile
     }
 
     fun prepareExternalSubtitle(
@@ -354,7 +509,7 @@ class PdSubtitleEngine(private val context: Context) {
                 .setLabel(fileName)
                 .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                 .build()
-            return@runCatching PdSubtitlePreparationResult(config, ext.uppercase())
+            return@runCatching PdSubtitlePreparationResult(config, ext.uppercase(), parsedCues = parsedCues)
         }
 
         val vttText = PdSubtitleConverter.cuesToWebVtt(parsedCues, delayMs)
@@ -367,7 +522,7 @@ class PdSubtitleEngine(private val context: Context) {
             .setLabel("$fileName (${ext.uppercase()})")
             .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
             .build()
-        PdSubtitlePreparationResult(config, "${ext.uppercase()} → VTT")
+        PdSubtitlePreparationResult(config, "${ext.uppercase()} → VTT", parsedCues = parsedCues)
     }
 
     private fun resolveFileName(uri: Uri): String {

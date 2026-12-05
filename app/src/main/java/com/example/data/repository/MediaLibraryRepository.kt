@@ -5,6 +5,8 @@ import com.example.data.local.db.CustomEqProfileDao
 import com.example.data.local.db.CustomEqProfileEntity
 import com.example.data.local.db.FavoriteDao
 import com.example.data.local.db.FavoriteEntity
+import com.example.data.local.db.MediaCategoryOverrideDao
+import com.example.data.local.db.MediaCategoryOverrideEntity
 import com.example.data.local.db.NetworkStreamHistoryDao
 import com.example.data.local.db.NetworkStreamHistoryEntity
 import com.example.data.local.db.PlaybackHistoryDao
@@ -21,10 +23,13 @@ import com.example.data.local.scanner.DeleteOutcome
 import com.example.data.local.scanner.FileOperationsManager
 import com.example.data.local.scanner.MediaStoreScanner
 import com.example.domain.model.DuplicateGroup
+import com.example.domain.model.MediaCategory
 import com.example.domain.model.MediaInspectorInfo
 import com.example.domain.model.MediaItemModel
 import com.example.domain.model.MediaType
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 
 class MediaLibraryRepository(
     private val scanner: MediaStoreScanner,
@@ -35,7 +40,8 @@ class MediaLibraryRepository(
     private val videoSettingsDao: VideoSettingsDao,
     private val recentlyDeletedDao: RecentlyDeletedDao,
     private val eqProfileDao: CustomEqProfileDao,
-    private val streamHistoryDao: NetworkStreamHistoryDao
+    private val streamHistoryDao: NetworkStreamHistoryDao,
+    private val categoryOverrideDao: MediaCategoryOverrideDao? = null
 ) {
     val recentHistory: Flow<List<PlaybackHistoryEntity>> = historyDao.getRecentHistory()
     val continueWatching: Flow<List<PlaybackHistoryEntity>> = historyDao.getContinueWatching()
@@ -44,6 +50,16 @@ class MediaLibraryRepository(
     val recentlyDeleted: Flow<List<RecentlyDeletedEntity>> = recentlyDeletedDao.getRecentlyDeleted()
     val customEqProfiles: Flow<List<CustomEqProfileEntity>> = eqProfileDao.getAllProfiles()
     val networkStreamHistory: Flow<List<NetworkStreamHistoryEntity>> = streamHistoryDao.getStreamHistory()
+    val categoryOverrides: Flow<Map<String, MediaCategory>> = categoryOverrideDao
+        ?.observeAllOverrides()
+        ?.map { entries ->
+            entries.mapNotNull { entity ->
+                runCatching { MediaCategory.valueOf(entity.categoryName) }.getOrNull()?.let { entity.uri to it }
+            }.toMap()
+        }
+        ?: flowOf(emptyMap())
+
+    fun getMediaStoreVersion(): String? = scanner.getMediaStoreVersion()
 
     suspend fun scanVideos(): List<MediaItemModel> = scanner.scanVideos()
     suspend fun scanAudio(): List<MediaItemModel> = scanner.scanAudio()
@@ -196,4 +212,19 @@ class MediaLibraryRepository(
     }
 
     suspend fun deleteNetworkStream(url: String) = streamHistoryDao.deleteStream(url)
+
+    suspend fun setCategoryOverride(uri: String, category: MediaCategory?) {
+        val dao = categoryOverrideDao ?: return
+        if (category == null || category == MediaCategory.ALL) {
+            dao.deleteOverride(uri)
+        } else {
+            dao.upsertOverride(
+                MediaCategoryOverrideEntity(
+                    uri = uri,
+                    categoryName = category.name,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
 }

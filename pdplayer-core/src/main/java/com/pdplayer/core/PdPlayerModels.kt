@@ -82,7 +82,10 @@ data class PdAudioFxConfig(
     val trebleBoostLevel: Int = 0,
     val volumeBoostPercent: Int = 0,
     val leftRightBalance: Float = 0f,
-    val monoAudioEnabled: Boolean = false
+    val monoAudioEnabled: Boolean = false,
+    val dialogueClarityEnabled: Boolean = false,
+    val audioNormalizationEnabled: Boolean = false,
+    val noiseReductionEnabled: Boolean = false
 )
 
 data class PdAudioEffectCapabilities(
@@ -134,6 +137,7 @@ data class PdPlaybackUiConfig(
     val toolbarShowPip: Boolean = true,
     val playbackPinLockEnabled: Boolean = false,
     val hasPinConfigured: Boolean = false,
+    val customSpeedPresets: List<Float> = emptyList(),
     val gestures: PdGestureConfig = PdGestureConfig(),
     val subtitles: PdSubtitleStyleConfig = PdSubtitleStyleConfig()
 )
@@ -147,6 +151,10 @@ data class PdPlaybackState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,
+    val isTemporarySpeedActive: Boolean = false,
+    val temporarySpeedMultiplier: Float? = null,
+    val lastFrameStepPositionMs: Long? = null,
+    val lastFrameStepDeltaMs: Long? = null,
     val repeatMode: PdRepeatMode = PdRepeatMode.OFF,
     val shuffleEnabled: Boolean = false,
     val audioOnlyMode: Boolean = false,
@@ -161,6 +169,7 @@ data class PdPlaybackState(
     val externalSubtitleUri: Uri? = null,
     val externalSubtitleLabel: String? = null,
     val subtitleDelayMs: Long = 0L,
+    val loadedSubtitleCues: List<PdSubtitleCueItem> = emptyList(),
     val abRepeatStartMs: Long? = null,
     val abRepeatEndMs: Long? = null,
     val sleepTimerRemainingSec: Int? = null,
@@ -199,7 +208,12 @@ sealed interface PdPlayerEvent {
     data object PlaybackEnded : PdPlayerEvent
     data class DecoderInitialized(val decoderName: String, val isHardware: Boolean) : PdPlayerEvent
     data class ErrorOccurred(val error: PdPlayerError) : PdPlayerEvent
-    data class FrameStepped(val forward: Boolean, val positionMs: Long) : PdPlayerEvent
+    data class FrameStepped(
+        val forward: Boolean,
+        val positionMs: Long,
+        val stepMs: Long = 33L,
+        val estimatedFps: Float = 0f
+    ) : PdPlayerEvent
 }
 
 @OptIn(UnstableApi::class)

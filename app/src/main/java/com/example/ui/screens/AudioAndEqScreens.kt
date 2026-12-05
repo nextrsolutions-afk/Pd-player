@@ -358,13 +358,64 @@ fun EqualizerScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text("Mono Audio Downmix", style = MaterialTheme.typography.titleSmall)
                     Text("Combines left and right channels", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(
                     checked = config.monoAudioEnabled,
                     onCheckedChange = { onConfigChange(config.copy(monoAudioEnabled = it)) }
+                )
+            }
+
+            HorizontalDivider()
+            Text("Smart Audio Processing", style = MaterialTheme.typography.titleMedium)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Dialogue Clarity (2.4 kHz)", style = MaterialTheme.typography.titleSmall)
+                    Text("Peaking EQ boost (+4.5 dB) for clear speech", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(
+                    checked = config.dialogueClarityEnabled,
+                    onCheckedChange = { onConfigChange(config.copy(dialogueClarityEnabled = it)) },
+                    modifier = Modifier.testTag("eq_dialogue_clarity_switch")
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Smart Loudness Normalization", style = MaterialTheme.typography.titleSmall)
+                    Text("Smooth AGC leveling across quiet & loud scenes", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(
+                    checked = config.audioNormalizationEnabled,
+                    onCheckedChange = { onConfigChange(config.copy(audioNormalizationEnabled = it)) },
+                    modifier = Modifier.testTag("eq_normalization_switch")
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Hum Filter & Noise Gate", style = MaterialTheme.typography.titleSmall)
+                    Text("90 Hz high-pass rumble filter + quiet-floor gate", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(
+                    checked = config.noiseReductionEnabled,
+                    onCheckedChange = { onConfigChange(config.copy(noiseReductionEnabled = it)) },
+                    modifier = Modifier.testTag("eq_noise_reduction_switch")
                 )
             }
             Spacer(Modifier.height(40.dp))

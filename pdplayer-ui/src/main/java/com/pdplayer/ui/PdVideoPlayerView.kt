@@ -18,6 +18,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -58,6 +59,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.AutoAwesomeMotion
 import androidx.compose.material.icons.filled.BrightnessHigh
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.ChildCare
@@ -149,6 +151,7 @@ import com.pdplayer.core.PdMediaItem
 import com.pdplayer.core.PdPlaybackState
 import com.pdplayer.core.PdPlaybackUiConfig
 import com.pdplayer.core.PdRepeatMode
+import com.pdplayer.core.PdSubtitleCueItem
 import com.pdplayer.core.PdSubtitleStyleConfig
 import com.pdplayer.core.PdTrackInfo
 import kotlinx.coroutines.delay
@@ -157,6 +160,76 @@ private const val ACTION_PIP_CONTROL = "com.pdplayer.ui.PIP_CONTROL"
 private const val EXTRA_PIP_CMD = "pip_cmd"
 private const val PIP_CMD_PLAY_PAUSE = 1
 private const val PIP_CMD_NEXT = 2
+private const val PIP_CMD_PREV = 3
+
+@RequiresApi(Build.VERSION_CODES.O)
+fun buildPdPipParams(
+    context: Context,
+    isPlaying: Boolean,
+    isLocked: Boolean,
+    videoWidth: Int,
+    videoHeight: Int,
+    rotationDegrees: Int = 0,
+    sourceRect: android.graphics.Rect? = null
+): PictureInPictureParams {
+    val builder = PictureInPictureParams.Builder()
+    val rawW = videoWidth.takeIf { it > 0 } ?: 16
+    val rawH = videoHeight.takeIf { it > 0 } ?: 9
+    val rotated = kotlin.math.abs(rotationDegrees % 180) == 90
+    val w = if (rotated) rawH else rawW
+    val h = if (rotated) rawW else rawH
+    val ratio = (w.toFloat() / h.toFloat()).coerceIn(0.45f, 2.35f)
+    val safeW = (ratio * 1000).toInt().coerceAtLeast(100)
+    builder.setAspectRatio(Rational(safeW, 1000))
+    if (sourceRect != null) builder.setSourceRectHint(sourceRect)
+
+    val prevIcon = AndroidIcon.createWithResource(context, android.R.drawable.ic_media_previous)
+    val toggleIcon = AndroidIcon.createWithResource(
+        context,
+        if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+    )
+    val nextIcon = AndroidIcon.createWithResource(context, android.R.drawable.ic_media_next)
+
+    val prevAction = RemoteAction(
+        prevIcon,
+        "Previous",
+        "Previous video",
+        PendingIntent.getBroadcast(
+            context,
+            3,
+            Intent(ACTION_PIP_CONTROL).setPackage(context.packageName).putExtra(EXTRA_PIP_CMD, PIP_CMD_PREV),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+    )
+    val playPauseAction = RemoteAction(
+        toggleIcon,
+        if (isPlaying) "Pause" else "Play",
+        "Toggle playback",
+        PendingIntent.getBroadcast(
+            context,
+            1,
+            Intent(ACTION_PIP_CONTROL).setPackage(context.packageName).putExtra(EXTRA_PIP_CMD, PIP_CMD_PLAY_PAUSE),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+    )
+    val nextAction = RemoteAction(
+        nextIcon,
+        "Next",
+        "Next video",
+        PendingIntent.getBroadcast(
+            context,
+            2,
+            Intent(ACTION_PIP_CONTROL).setPackage(context.packageName).putExtra(EXTRA_PIP_CMD, PIP_CMD_NEXT),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+    )
+    builder.setActions(listOf(prevAction, playPauseAction, nextAction))
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        builder.setAutoEnterEnabled(isPlaying && !isLocked)
+        builder.setSeamlessResizeEnabled(true)
+    }
+    return builder.build()
+}
 
 private enum class PlayerOrientationLock(val label: String) {
     AUTO("Auto"),
@@ -222,6 +295,14 @@ fun PdVideoPlayerView(
     onInspectVideo: ((PdMediaItem) -> Unit)? = null,
     onSharePosition: ((PdMediaItem, Long) -> Unit)? = null,
     onRetry: () -> Unit = {},
+    onSaveCustomSpeedPreset: ((Float) -> Unit)? = null,
+    onRemoveCustomSpeedPreset: ((Float) -> Unit)? = null,
+    onChangeLongPressSpeed: ((Float) -> Unit)? = null,
+    onApplyEditedCues: ((List<PdSubtitleCueItem>, String) -> Unit)? = null,
+    onExportSubtitles: ((String) -> Unit)? = null,
+    aiSubtitleTabContent: (@Composable (onCloseSheet: () -> Unit) -> Unit)? = null,
+    onOpenScenes: (() -> Unit)? = null,
+    sceneCountBadge: Int = 0,
     pinUnlockDialog: (@Composable (onUnlocked: () -> Unit, onDismiss: () -> Unit) -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -276,6 +357,7 @@ fun PdVideoPlayerView(
     var isBrightnessHud by remember { mutableStateOf(false) }
     var isVolumeHud by remember { mutableStateOf(false) }
     var lastUnmutedVolume by remember { mutableFloatStateOf(0.5f) }
+    var showFrameStepHud by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
 
     fun bumpInteraction() {
@@ -368,6 +450,16 @@ fun PdVideoPlayerView(
         }
     }
 
+    LaunchedEffect(playbackState.lastFrameStepPositionMs, playbackState.lastFrameStepDeltaMs, playbackState.isPlaying) {
+        if (playbackState.isPlaying) {
+            showFrameStepHud = false
+        } else if (playbackState.lastFrameStepPositionMs != null && playbackState.lastFrameStepDeltaMs != null) {
+            showFrameStepHud = true
+            delay(2600L)
+            showFrameStepHud = false
+        }
+    }
+
     LaunchedEffect(showUnlockButtonBriefly) {
         if (showUnlockButtonBriefly) {
             delay(3000L)
@@ -397,6 +489,7 @@ fun PdVideoPlayerView(
                     when (intent.getIntExtra(EXTRA_PIP_CMD, 0)) {
                         PIP_CMD_PLAY_PAUSE -> onTogglePlayPause()
                         PIP_CMD_NEXT -> onNext()
+                        PIP_CMD_PREV -> onPrevious()
                     }
                 }
             }
@@ -440,60 +533,22 @@ fun PdVideoPlayerView(
         }
     }
 
-    fun buildPipParams(sourceRect: android.graphics.Rect? = null): PictureInPictureParams? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
-        val builder = PictureInPictureParams.Builder()
-        val w = playbackState.videoWidth.takeIf { it > 0 } ?: 16
-        val h = playbackState.videoHeight.takeIf { it > 0 } ?: 9
-        val ratio = (w.toFloat() / h.toFloat()).coerceIn(0.45f, 2.35f)
-        val safeW = (ratio * 1000).toInt().coerceAtLeast(100)
-        builder.setAspectRatio(Rational(safeW, 1000))
-        if (sourceRect != null) builder.setSourceRectHint(sourceRect)
-
-        val toggleIcon = AndroidIcon.createWithResource(
-            context,
-            if (playbackState.isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
-        )
-        val nextIcon = AndroidIcon.createWithResource(context, android.R.drawable.ic_media_next)
-        val playPauseAction = RemoteAction(
-            toggleIcon,
-            if (playbackState.isPlaying) "Pause" else "Play",
-            "Toggle playback",
-            PendingIntent.getBroadcast(
-                context,
-                1,
-                Intent(ACTION_PIP_CONTROL).setPackage(context.packageName).putExtra(EXTRA_PIP_CMD, PIP_CMD_PLAY_PAUSE),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
-        )
-        val nextAction = RemoteAction(
-            nextIcon,
-            "Next",
-            "Next video",
-            PendingIntent.getBroadcast(
-                context,
-                2,
-                Intent(ACTION_PIP_CONTROL).setPackage(context.packageName).putExtra(EXTRA_PIP_CMD, PIP_CMD_NEXT),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
-        )
-        builder.setActions(listOf(playPauseAction, nextAction))
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setAutoEnterEnabled(playbackState.isPlaying && !isLocked)
-            builder.setSeamlessResizeEnabled(true)
-        }
-        return builder.build()
-    }
+    var pipSourceRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
 
     fun enterPipNow() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            buildPipParams()?.let { params ->
-                runCatching { activity?.enterPictureInPictureMode(params) }
-            }
+            val params = buildPdPipParams(
+                context = context,
+                isPlaying = playbackState.isPlaying,
+                isLocked = isLocked,
+                videoWidth = playbackState.videoWidth,
+                videoHeight = playbackState.videoHeight,
+                rotationDegrees = playbackState.rotationDegrees,
+                sourceRect = pipSourceRect
+            )
+            runCatching { activity?.enterPictureInPictureMode(params) }
         }
     }
-
-    var pipSourceRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         LaunchedEffect(
@@ -501,11 +556,19 @@ fun PdVideoPlayerView(
             isLocked,
             playbackState.videoWidth,
             playbackState.videoHeight,
+            playbackState.rotationDegrees,
             pipSourceRect
         ) {
-            buildPipParams(pipSourceRect)?.let { params ->
-                runCatching { activity?.setPictureInPictureParams(params) }
-            }
+            val params = buildPdPipParams(
+                context = context,
+                isPlaying = playbackState.isPlaying,
+                isLocked = isLocked,
+                videoWidth = playbackState.videoWidth,
+                videoHeight = playbackState.videoHeight,
+                rotationDegrees = playbackState.rotationDegrees,
+                sourceRect = pipSourceRect
+            )
+            runCatching { activity?.setPictureInPictureParams(params) }
         }
         DisposableEffect(activity) {
             onDispose {
@@ -611,6 +674,18 @@ fun PdVideoPlayerView(
                     }
                     Key.F, Key.C -> {
                         controlsVisible = !controlsVisible
+                        bumpInteraction()
+                        true
+                    }
+                    Key.Comma -> {
+                        onStepFrame(false)
+                        controlsVisible = true
+                        bumpInteraction()
+                        true
+                    }
+                    Key.Period -> {
+                        onStepFrame(true)
+                        controlsVisible = true
                         bumpInteraction()
                         true
                     }
@@ -1021,8 +1096,10 @@ fun PdVideoPlayerView(
         }
 
         // MX-style Top Floating Pill for Long-Press Speed Boost
+        val activeTempSpeed = playbackState.temporarySpeedMultiplier
+            ?: if (isLongPressBoost) uiConfig.gestures.longPressSpeedMultiplier else null
         AnimatedVisibility(
-            visible = !isInPipMode && isLongPressBoost && hudText != null,
+            visible = !isInPipMode && (isLongPressBoost || playbackState.isTemporarySpeedActive) && activeTempSpeed != null,
             enter = fadeIn(tween(120)),
             exit = fadeOut(tween(160)),
             modifier = Modifier
@@ -1030,6 +1107,7 @@ fun PdVideoPlayerView(
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(top = 18.dp)
         ) {
+            val shownMult = activeTempSpeed ?: uiConfig.gestures.longPressSpeedMultiplier
             Surface(
                 color = Color.Black.copy(alpha = 0.82f),
                 shape = CircleShape,
@@ -1043,7 +1121,51 @@ fun PdVideoPlayerView(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(Icons.Default.FastForward, contentDescription = null, tint = MxPlayerColors.Violet, modifier = Modifier.size(18.dp))
-                    Text(hudText ?: "", color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "${"%.2f".format(shownMult).trimEnd('0').trimEnd('.')}x Hold Speed",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        // Frame-step precision HUD
+        AnimatedVisibility(
+            visible = !isInPipMode && showFrameStepHud && playbackState.lastFrameStepPositionMs != null,
+            enter = fadeIn(tween(100)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(top = 62.dp)
+        ) {
+            val stepPos = playbackState.lastFrameStepPositionMs ?: playbackState.positionMs
+            val stepDelta = playbackState.lastFrameStepDeltaMs ?: 0L
+            val fpsText = decoderTelemetry.frameRate.takeIf { it > 0f }?.let { " • ${"%.1f".format(it)} fps" } ?: ""
+            Surface(
+                color = Color.Black.copy(alpha = 0.85f),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .border(1.dp, MxPlayerColors.Cyan.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                    .testTag("frame_step_hud")
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "Frame ${if (stepDelta >= 0) "+" else "-"}${kotlin.math.abs(stepDelta)}ms$fpsText • ${PdFormatUtils.formatDurationWithMs(stepPos)}",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Step precision depends on container keyframe interval",
+                        color = Color.White.copy(alpha = 0.72f),
+                        style = MaterialTheme.typography.labelSmall
+                    )
                 }
             }
         }
@@ -1538,6 +1660,17 @@ fun PdVideoPlayerView(
                                 Icon(Icons.AutoMirrored.Filled.RotateRight, contentDescription = "Rotate video 90°", tint = MxPlayerColors.Cyan)
                             }
 
+                            if (onOpenScenes != null && !(playbackState.currentItem?.isPrivate == true)) {
+                                MxPlayerActionPill(
+                                    icon = Icons.Default.AutoAwesomeMotion,
+                                    label = if (sceneCountBadge > 0) "Scenes ($sceneCountBadge)" else "Scenes",
+                                    highlighted = sceneCountBadge > 0,
+                                    accentColor = MxPlayerColors.Cyan,
+                                    onClick = { bumpInteraction(); onOpenScenes() },
+                                    modifier = Modifier.testTag("player_scenes_button")
+                                )
+                            }
+
                             if (onOpenEqualizer != null) {
                                 IconButton(onClick = { bumpInteraction(); onOpenEqualizer() }) {
                                     Icon(Icons.Default.Equalizer, contentDescription = "Equalizer", tint = MxPlayerColors.Violet)
@@ -1549,10 +1682,16 @@ fun PdVideoPlayerView(
                                 }
                             }
                             if (uiConfig.toolbarShowFrameStep) {
-                                IconButton(onClick = { bumpInteraction(); onStepFrame(false) }) {
+                                IconButton(
+                                    onClick = { bumpInteraction(); onStepFrame(false) },
+                                    modifier = Modifier.testTag("player_frame_back_button")
+                                ) {
                                     Icon(Icons.Default.FastRewind, contentDescription = "Previous frame", tint = Color.White)
                                 }
-                                IconButton(onClick = { bumpInteraction(); onStepFrame(true) }) {
+                                IconButton(
+                                    onClick = { bumpInteraction(); onStepFrame(true) },
+                                    modifier = Modifier.testTag("player_frame_forward_button")
+                                ) {
                                     Icon(Icons.Default.FastForward, contentDescription = "Next frame", tint = Color.White)
                                 }
                             }
@@ -1615,7 +1754,18 @@ fun PdVideoPlayerView(
             onStyleChange = onUpdateSubtitleStyle,
             onReapplyEncoding = onReapplySubtitleEncoding,
             onPickSubtitleFile = onPickExternalSubtitle,
-            onDismiss = { showSubtitleSheet = false; bumpInteraction() }
+            onDismiss = { showSubtitleSheet = false; bumpInteraction() },
+            loadedCues = playbackState.loadedSubtitleCues,
+            currentPositionMs = playbackState.positionMs,
+            onSeekToCue = { pos ->
+                onSeekTo(pos)
+                bumpInteraction()
+            },
+            onApplyEditedCues = onApplyEditedCues,
+            onExportSubtitles = onExportSubtitles,
+            aiGeneratorTabContent = aiSubtitleTabContent?.let { content ->
+                { content { showSubtitleSheet = false; bumpInteraction() } }
+            }
         )
     }
 
@@ -1628,7 +1778,12 @@ fun PdVideoPlayerView(
             onSelectRepeat = onSetRepeat,
             onStartSleepTimer = onStartSleepTimer,
             onCancelSleepTimer = onCancelSleepTimer,
-            onDismiss = { showSpeedSheet = false; bumpInteraction() }
+            onDismiss = { showSpeedSheet = false; bumpInteraction() },
+            customSpeedPresets = uiConfig.customSpeedPresets,
+            onSaveCustomSpeedPreset = onSaveCustomSpeedPreset,
+            onRemoveCustomSpeedPreset = onRemoveCustomSpeedPreset,
+            longPressSpeedMultiplier = uiConfig.gestures.longPressSpeedMultiplier,
+            onChangeLongPressSpeed = onChangeLongPressSpeed
         )
     }
 

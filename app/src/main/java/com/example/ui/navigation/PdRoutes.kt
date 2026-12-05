@@ -18,6 +18,11 @@ sealed interface PdRoute {
     @Serializable data object Trash : PdRoute
     @Serializable data object NetworkStream : PdRoute
     @Serializable data object Equalizer : PdRoute
+    @Serializable data object Files : PdRoute
+    @Serializable data object StorageManager : PdRoute
+    @Serializable data object PrivacyCenter : PdRoute
+    @Serializable data object BackupRestore : PdRoute
+    @Serializable data object ActivityDiagnostics : PdRoute
     @Serializable data class FolderDetail(val folderPath: String, val folderName: String) : PdRoute
     @Serializable data class PlaylistDetail(val playlistId: Long, val playlistName: String) : PdRoute
 }

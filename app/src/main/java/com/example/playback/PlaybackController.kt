@@ -3,11 +3,13 @@ package com.example.playback
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.example.AppContainer
 import com.example.data.local.db.VideoSettingsEntity
@@ -22,6 +24,7 @@ import com.pdplayer.core.PdMediaItem
 import com.pdplayer.core.PdPlayerConfig
 import com.pdplayer.core.PdPlayerController
 import com.pdplayer.core.PdPlayerEvent
+import com.pdplayer.core.PdSubtitleCueItem
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +48,10 @@ data class PlaybackUiState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,
+    val isTemporarySpeedActive: Boolean = false,
+    val temporarySpeedMultiplier: Float? = null,
+    val lastFrameStepPositionMs: Long? = null,
+    val lastFrameStepDeltaMs: Long? = null,
     val repeatMode: RepeatModeOption = RepeatModeOption.OFF,
     val shuffleEnabled: Boolean = false,
     val audioOnlyMode: Boolean = false,
@@ -56,6 +63,7 @@ data class PlaybackUiState(
     val audioTracks: List<PlaybackTrackInfo> = emptyList(),
     val subtitleTracks: List<PlaybackTrackInfo> = emptyList(),
     val activeSubtitleCues: List<String> = emptyList(),
+    val loadedSubtitleCues: List<PdSubtitleCueItem> = emptyList(),
     val externalSubtitleUri: Uri? = null,
     val externalSubtitleLabel: String? = null,
     val subtitleDelayMs: Long = 0L,
@@ -91,7 +99,13 @@ class PlaybackController(
             autoPlayNext = container.autoPlayNext,
             batterySaverMode = container.batterySaverMode
         ),
-        externalPlayerProvider = { awaitConnectedMediaController() }
+        externalPlayerProvider = { awaitConnectedMediaController() },
+        onSetExactSeekMode = { exact ->
+            mediaController?.sendCustomCommand(
+                SessionCommand(PdPlaybackService.ACTION_SET_SEEK_EXACT, Bundle.EMPTY),
+                Bundle().apply { putBoolean(PdPlaybackService.EXTRA_EXACT, exact) }
+            )
+        }
     )
 
     private val _uiState = MutableStateFlow(PlaybackUiState())
@@ -280,6 +294,11 @@ class PlaybackController(
         persistCurrentVideoSettings()
     }
 
+    fun stepPlaybackSpeed(delta: Float) {
+        coreController.stepPlaybackSpeed(delta)
+        persistCurrentVideoSettings()
+    }
+
     fun setTemporarySpeed(speed: Float?) = coreController.setTemporarySpeed(speed)
 
     fun setRepeatMode(option: RepeatModeOption) = coreController.setRepeatMode(option.toCore())
@@ -344,6 +363,23 @@ class PlaybackController(
             persistCurrentVideoSettings()
         }
     }
+
+    fun applyEditedSubtitleCues(
+        cues: List<PdSubtitleCueItem>,
+        label: String = "Edited Subtitles",
+        onComplete: (Result<Uri>) -> Unit = {}
+    ) {
+        scope.launch {
+            val res = coreController.applySubtitleCues(cues, label)
+            if (res.isSuccess) {
+                persistCurrentVideoSettings()
+            }
+            onComplete(res)
+        }
+    }
+
+    fun exportLoadedSubtitles(format: String): String? =
+        coreController.exportLoadedSubtitles(format)
 
     fun setAbPointA() = coreController.setAbPointA()
 

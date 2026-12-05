@@ -1,14 +1,25 @@
 package com.example.ui.viewmodel
 
+import android.Manifest
 import android.app.Application
+import android.content.Intent
 import android.content.IntentSender
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.provider.DocumentsContract
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.example.PdPlayerApplication
+import com.example.data.local.backup.AppBackupPayload
+import com.example.data.local.backup.BackupPreviewInfo
+import com.example.data.local.db.BackupRecordEntity
 import com.example.data.local.db.CustomEqProfileEntity
+import com.example.data.local.diagnostics.ActivityStatus
 import com.example.data.local.scanner.DeleteOutcome
+import com.example.data.local.scanner.MediaCategorizer
 import com.example.data.local.vault.PinVerificationResult
 import com.example.domain.model.AspectRatioMode
 import com.example.domain.model.AudioFxConfig
@@ -16,17 +27,27 @@ import com.example.domain.model.DecoderMode
 import com.example.domain.model.DuplicateGroup
 import com.example.domain.model.FolderModel
 import com.example.domain.model.GestureConfig
+import com.example.domain.model.MediaCategory
 import com.example.domain.model.MediaInspectorInfo
 import com.example.domain.model.MediaItemModel
 import com.example.domain.model.MediaType
+import com.example.domain.model.PermissionAuditItem
+import com.example.domain.model.PersonalFileItem
+import com.example.domain.model.PersonalFolderEntry
 import com.example.domain.model.PlayerPreferences
 import com.example.domain.model.PlayerThemeStyle
 import com.example.domain.model.SortField
 import com.example.domain.model.SortOrder
+import com.example.domain.model.StorageBreakdownInfo
 import com.example.domain.model.SubtitleStyleConfig
 import com.example.domain.model.ViewLayoutMode
 import com.example.network.NetworkStreamValidator
+import com.example.playback.LocalSubtitleGenerator
+import com.example.playback.SceneDetectionState
+import com.example.playback.SceneDetector
+import com.example.playback.SubtitleGenerationState
 import com.example.playback.VideoFrameAndAudioTools
+import com.pdplayer.core.PdSubtitleCueItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -36,6 +57,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -67,6 +89,10 @@ class PdPlayerViewModel(
     private val repo = container.mediaRepository
     private val prefsRepo = container.preferencesRepository
     private val vaultManager = container.privacyVaultManager
+    private val fileManager = container.personalFileManager
+    private val storageManager = container.storageManager
+    private val backupManager = container.appBackupManager
+    private val activityLogger = container.activityLogger
 
     val playbackController = container.playbackController
     val playbackState = playbackController.uiState
@@ -74,6 +100,16 @@ class PdPlayerViewModel(
     val decoderTelemetry = container.decoderTelemetry
     val audioCapabilities = container.audioEffectController.capabilities
     val wifiTransferState = container.wifiTransferServer.state
+
+    private val subtitleGenerator = LocalSubtitleGenerator(application)
+    val subtitleGenerationState: StateFlow<SubtitleGenerationState> = subtitleGenerator.state
+    val isOnDeviceSpeechSupported: Boolean
+        get() = subtitleGenerator.isOnDeviceSpeechToTextSupported()
+    val availableStorageMb: Long
+        get() = subtitleGenerator.getAvailableStorageMb()
+
+    private val sceneDetector = SceneDetector(application)
+    val sceneDetectionState: StateFlow<SceneDetectionState> = sceneDetector.state
 
     val preferences: StateFlow<PlayerPreferences> = prefsRepo.preferencesFlow.stateIn(
         scope = viewModelScope,
@@ -92,6 +128,19 @@ class PdPlayerViewModel(
     val isVaultUnlocked = vaultManager.isVaultUnlocked
     val isAppUnlocked = vaultManager.isAppUnlocked
 
+    val activityLogs = activityLogger.recentLogs.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val backupRecords = backupManager.backupRecordsFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val pickedBookmarks = fileManager.bookmarksFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _downloadsFiles = MutableStateFlow<List<PersonalFileItem>>(emptyList())
+    private val _safTreeAllFiles = MutableStateFlow<List<PersonalFileItem>>(emptyList())
+    private val _storageBreakdown = MutableStateFlow(StorageBreakdownInfo())
+    val storageBreakdown: StateFlow<StorageBreakdownInfo> = _storageBreakdown.asStateFlow()
+    private val _backupPreviewState = MutableStateFlow<BackupPreviewInfo?>(null)
+    val backupPreviewState: StateFlow<BackupPreviewInfo?> = _backupPreviewState.asStateFlow()
+    private val _backupBusy = MutableStateFlow(false)
+    val backupBusy: StateFlow<Boolean> = _backupBusy.asStateFlow()
+
     private val _libraryState = MutableStateFlow(
         LibraryUiState(searchQuery = savedStateHandle.get<String>(KEY_SEARCH_QUERY).orEmpty())
     )
@@ -100,7 +149,14 @@ class PdPlayerViewModel(
     val savedResumeUri: String?
         get() = savedStateHandle.get<String>(KEY_LAST_MEDIA_URI)
 
+    private val _selectedVideoCategory = MutableStateFlow(MediaCategory.ALL)
+    val selectedVideoCategory: StateFlow<MediaCategory> = _selectedVideoCategory.asStateFlow()
+
+    val categoryOverrides: StateFlow<Map<String, MediaCategory>> = repo.categoryOverrides
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
     private var scanJob: Job? = null
+    private var lastScannedMediaVersion: String? = null
 
     init {
         viewModelScope.launch {
@@ -121,11 +177,77 @@ class PdPlayerViewModel(
                 }
             }
         }
+        viewModelScope.launch {
+            val mgmt = preferences.value.management
+            activityLogger.pruneExpiredLogs(mgmt.activityLogRetentionDays)
+            if (mgmt.autoCleanTempCache) {
+                storageManager.enforceCacheLimit(mgmt.maxCacheLimitMb)
+            }
+            refreshStorageBreakdown()
+        }
     }
 
-    val filteredVideos: StateFlow<List<MediaItemModel>> = combine(_libraryState, preferences) { lib, prefs ->
+    val personalFiles: StateFlow<List<PersonalFileItem>> = combine(
+        _libraryState,
+        _downloadsFiles,
+        _safTreeAllFiles,
+        pickedBookmarks,
+        favorites
+    ) { lib, downloads, safAll, bookmarks, favs ->
+        val favSet = favs.map { it.uri }.toSet()
+        fileManager.buildUnifiedFiles(
+            videos = lib.videos,
+            audios = lib.audios,
+            downloads = downloads,
+            safTreeFiles = safAll,
+            bookmarks = bookmarks,
+            favoriteUris = favSet
+        )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val personalFolders: StateFlow<List<PersonalFolderEntry>> = combine(
+        personalFiles,
+        pickedBookmarks
+    ) { files, bookmarks ->
+        fileManager.buildFoldersSummary(files, bookmarks)
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val categorizedVideos: StateFlow<List<MediaItemModel>> = combine(
+        _libraryState,
+        categoryOverrides
+    ) { lib, overrides ->
         val base = lib.videos + lib.safItems.filter { it.mediaType == MediaType.VIDEO }
-        filterAndSort(base, lib.searchQuery, prefs.sortField, prefs.sortOrder)
+        MediaCategorizer.applyCategories(base, overrides)
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val videoCategoryCounts: StateFlow<Map<MediaCategory, Int>> = categorizedVideos
+        .map { videos ->
+            val map = linkedMapOf<MediaCategory, Int>()
+            map[MediaCategory.ALL] = videos.size
+            MediaCategory.assignableVideoCategories.forEach { cat ->
+                val count = videos.count { it.category == cat }
+                if (count > 0) map[cat] = count
+            }
+            map
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), mapOf(MediaCategory.ALL to 0))
+
+    val filteredVideos: StateFlow<List<MediaItemModel>> = combine(
+        categorizedVideos,
+        _libraryState,
+        preferences,
+        _selectedVideoCategory
+    ) { allCategorized, lib, prefs, selectedCategory ->
+        val byCat = if (selectedCategory == MediaCategory.ALL) {
+            allCategorized
+        } else {
+            allCategorized.filter { it.category == selectedCategory }
+        }
+        filterAndSort(byCat, lib.searchQuery, prefs.sortField, prefs.sortOrder)
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -135,15 +257,38 @@ class PdPlayerViewModel(
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    fun selectVideoCategory(category: MediaCategory) {
+        _selectedVideoCategory.value = category
+    }
+
+    fun setMediaCategoryOverride(item: MediaItemModel, category: MediaCategory?) {
+        viewModelScope.launch {
+            repo.setCategoryOverride(item.uri.toString(), category)
+            val label = if (category == null || category == MediaCategory.ALL) {
+                "Auto-Detected"
+            } else category.label
+            showMessage("Category updated to $label")
+        }
+    }
+
     fun setHasMediaPermission(granted: Boolean) {
         val changed = _libraryState.value.hasMediaPermission != granted
         _libraryState.update { it.copy(hasMediaPermission = granted) }
         if (granted && (changed || (_libraryState.value.videos.isEmpty() && _libraryState.value.audios.isEmpty()))) {
-            refreshLibrary()
+            refreshLibrary(force = false)
         }
     }
 
-    fun refreshLibrary() {
+    fun refreshLibrary(force: Boolean = true) {
+        val currentVersion = repo.getMediaStoreVersion()
+        val state = _libraryState.value
+        if (!force &&
+            currentVersion != null &&
+            currentVersion == lastScannedMediaVersion &&
+            (state.videos.isNotEmpty() || state.audios.isNotEmpty())
+        ) {
+            return
+        }
         scanJob?.cancel()
         scanJob = viewModelScope.launch {
             _libraryState.update { it.copy(isScanning = true) }
@@ -151,6 +296,7 @@ class PdPlayerViewModel(
             val audiosDeferred = async { repo.scanAudio() }
             val videos = videosDeferred.await()
             val audios = audiosDeferred.await()
+            lastScannedMediaVersion = repo.getMediaStoreVersion()
             val showHidden = preferences.value.showHiddenFolders
             val (folders, duplicates) = withContext(Dispatchers.Default) {
                 repo.buildFolders(videos, audios, showHidden) to repo.findDuplicateGroups(videos + audios)
@@ -175,6 +321,8 @@ class PdPlayerViewModel(
     fun openSafFolder(treeUri: Uri) {
         viewModelScope.launch {
             val items = repo.scanDocumentTree(treeUri)
+            val allSafFiles = fileManager.scanAllDocumentTree(treeUri)
+            fileManager.bookmarkSafTree(treeUri, allSafFiles.size)
             val snapshot = _libraryState.value
             val showHidden = preferences.value.showHiddenFolders
             val (merged, folders) = withContext(Dispatchers.Default) {
@@ -186,11 +334,14 @@ class PdPlayerViewModel(
                 )
                 m to f
             }
+            _safTreeAllFiles.update { cur ->
+                (cur + allSafFiles).distinctBy { it.uri.toString() }
+            }
             _libraryState.update { state ->
                 state.copy(
                     safItems = merged,
                     folders = folders,
-                    snackbarMessage = "Added ${items.size} media files from folder"
+                    snackbarMessage = "Added ${allSafFiles.size} file(s) from folder"
                 )
             }
         }
@@ -509,11 +660,60 @@ class PdPlayerViewModel(
         }
     }
 
+    // AI Smart Subtitle Generator & Cue Management
+    fun startAiSubtitleGeneration(item: MediaItemModel, languageTag: String) {
+        subtitleGenerator.startGeneration(item, languageTag)
+    }
+
+    fun cancelAiSubtitleGeneration() {
+        subtitleGenerator.cancelGeneration()
+        showMessage("Subtitle generation cancelled")
+    }
+
+    fun resetAiSubtitleState() {
+        subtitleGenerator.resetState()
+    }
+
+    fun requestOfflineSpeechPack(languageTag: String) {
+        subtitleGenerator.requestOfflineLanguagePackDownload(languageTag)
+            .onSuccess { showMessage(it) }
+            .onFailure { showMessage(it.message ?: "Offline speech pack request unavailable") }
+    }
+
+    fun applyGeneratedOrEditedCues(cues: List<PdSubtitleCueItem>, label: String = "Edited Subtitles") {
+        playbackController.applyEditedSubtitleCues(cues, label) { res ->
+            res.onSuccess { showMessage("Applied \"$label\" (${cues.size} cues)") }
+                .onFailure { showMessage(it.message ?: "Failed to apply subtitles") }
+        }
+    }
+
+    // Smart Scene Detection
+    fun detectScenesForCurrentVideo(forceRescan: Boolean = false) {
+        val current = playbackState.value.currentItem ?: return
+        val prefs = preferences.value
+        sceneDetector.detectScenes(
+            item = current,
+            enabled = prefs.sceneDetectionEnabled,
+            lowMemoryMode = prefs.lowMemoryMode,
+            forceRescan = forceRescan
+        )
+    }
+
+    fun cancelSceneDetection() {
+        sceneDetector.cancelDetection()
+    }
+
+    override fun onCleared() {
+        subtitleGenerator.release()
+        sceneDetector.release()
+        super.onCleared()
+    }
+
     // Video tools
     fun captureCurrentScreenshot() {
         val state = playbackState.value
         val item = state.currentItem ?: return
-        if (item.isPrivate) {
+        if (item.isPrivate || item.uri.scheme == "pdvault") {
             showMessage("Screenshots disabled for encrypted vault media")
             return
         }
@@ -525,6 +725,10 @@ class PdPlayerViewModel(
     }
 
     fun extractAudioFromItem(item: MediaItemModel) {
+        if (item.isPrivate || item.uri.scheme == "pdvault") {
+            showMessage("Audio extraction disabled for encrypted vault media")
+            return
+        }
         viewModelScope.launch {
             showMessage("Extracting audio track...")
             VideoFrameAndAudioTools.extractAudioToMusic(app, item.uri, item.title)
@@ -637,15 +841,34 @@ class PdPlayerViewModel(
         toolbarShowFrameStep: Boolean? = null,
         toolbarShowAbRepeat: Boolean? = null,
         toolbarShowAudioOnly: Boolean? = null,
-        toolbarShowPip: Boolean? = null
+        toolbarShowPip: Boolean? = null,
+        sceneDetectionEnabled: Boolean? = null
     ) {
         viewModelScope.launch {
             prefsRepo.updateUiAndLibrarySettings(
                 themeStyle, viewLayoutMode, sortField, sortOrder, showHiddenFolders,
                 toolbarShowScreenshot, toolbarShowFrameStep, toolbarShowAbRepeat,
-                toolbarShowAudioOnly, toolbarShowPip
+                toolbarShowAudioOnly, toolbarShowPip, sceneDetectionEnabled
             )
         }
+    }
+
+    fun saveCustomSpeedPreset(speed: Float) {
+        viewModelScope.launch {
+            prefsRepo.saveCustomSpeedPreset(speed)
+            showMessage("Saved ${"%.2f".format(speed)}x speed preset")
+        }
+    }
+
+    fun removeCustomSpeedPreset(speed: Float) {
+        viewModelScope.launch {
+            prefsRepo.removeCustomSpeedPreset(speed)
+        }
+    }
+
+    fun updateLongPressSpeedMultiplier(multiplier: Float) {
+        val clamped = multiplier.coerceIn(1.25f, 3.5f)
+        updateGestures(preferences.value.gestures.copy(longPressSpeedMultiplier = clamped))
     }
 
     fun updateGestures(config: GestureConfig) {
@@ -701,14 +924,355 @@ class PdPlayerViewModel(
         biometricEnabled: Boolean? = null,
         appLockTimeoutSeconds: Int? = null,
         lockScreenPrivacyEnabled: Boolean? = null,
-        playbackPinLockEnabled: Boolean? = null
+        playbackPinLockEnabled: Boolean? = null,
+        confirmBeforeSharingFiles: Boolean? = null
     ) {
         viewModelScope.launch {
             prefsRepo.updatePrivacyFlags(
                 appLockEnabled, biometricEnabled, appLockTimeoutSeconds,
-                lockScreenPrivacyEnabled, playbackPinLockEnabled
+                lockScreenPrivacyEnabled, playbackPinLockEnabled, confirmBeforeSharingFiles
             )
         }
+    }
+
+    // Personal File Manager, Storage Manager, Encrypted Backup & Diagnostics
+    fun refreshPersonalFiles() {
+        refreshLibrary(force = true)
+        viewModelScope.launch {
+            val downloads = fileManager.scanDownloads()
+            _downloadsFiles.value = downloads
+            val treeUris = pickedBookmarks.value.filter { it.category == "SAF_TREE" }.map { Uri.parse(it.uri) }
+            val reScanned = mutableListOf<PersonalFileItem>()
+            treeUris.forEach { tUri ->
+                reScanned.addAll(fileManager.scanAllDocumentTree(tUri))
+            }
+            if (reScanned.isNotEmpty()) {
+                _safTreeAllFiles.value = reScanned.distinctBy { it.uri.toString() }
+            }
+            refreshStorageBreakdown()
+        }
+    }
+
+    fun onPhotosPicked(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val saved = fileManager.bookmarkPickedPhotos(uris)
+            showMessage("Added ${saved.size} photo(s) via Photo Picker")
+        }
+    }
+
+    fun onDocumentsPicked(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val saved = fileManager.bookmarkPickedDocuments(uris)
+            showMessage("Bookmarked ${saved.size} document(s)")
+        }
+    }
+
+    fun removePickedBookmark(uriString: String) {
+        viewModelScope.launch {
+            fileManager.removeBookmark(uriString)
+            showMessage("Removed from file bookmarks")
+        }
+    }
+
+    fun renamePersonalFile(item: PersonalFileItem, newName: String) {
+        viewModelScope.launch {
+            fileManager.renameFile(item, newName)
+                .onSuccess {
+                    showMessage("Renamed to $newName")
+                    refreshPersonalFiles()
+                }
+                .onFailure { showMessage(it.message ?: "Rename failed") }
+        }
+    }
+
+    fun copyPersonalFile(item: PersonalFileItem) {
+        viewModelScope.launch {
+            fileManager.copyFileToAppCollection(item)
+                .onSuccess { msg ->
+                    showMessage(msg)
+                    refreshPersonalFiles()
+                }
+                .onFailure { showMessage(it.message ?: "Copy failed") }
+        }
+    }
+
+    fun deletePersonalFile(item: PersonalFileItem) {
+        val playable = item.playableMedia
+        if (playable != null) {
+            deleteItem(playable)
+            return
+        }
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (DocumentsContract.isDocumentUri(app, item.uri)) {
+                        check(DocumentsContract.deleteDocument(app.contentResolver, item.uri)) {
+                            "Document provider rejected delete"
+                        }
+                    } else if (item.uri.scheme == "file" && item.uri.path != null) {
+                        val f = java.io.File(item.uri.path!!)
+                        if (f.exists()) check(f.delete()) { "Could not delete file" }
+                    } else {
+                        val rows = app.contentResolver.delete(item.uri, null, null)
+                        if (rows <= 0) throw SecurityException("System denied deleting external file")
+                    }
+                    fileManager.removeBookmark(item.uri.toString())
+                }
+            }
+            res.onSuccess {
+                activityLogger.log(
+                    operation = "FILE_DELETE",
+                    provider = item.origin.label,
+                    fileRef = item.displayName,
+                    status = ActivityStatus.SUCCESS,
+                    summary = "Deleted ${item.displayName}"
+                )
+                showMessage("Deleted ${item.displayName}")
+                refreshPersonalFiles()
+            }.onFailure { err ->
+                activityLogger.log(
+                    operation = "FILE_DELETE",
+                    provider = item.origin.label,
+                    fileRef = item.displayName,
+                    status = ActivityStatus.FAILED,
+                    errorCategory = err::class.java.simpleName,
+                    summary = err.message ?: "Delete failed",
+                    recoveryAction = "Remove bookmark or delete via system Files app."
+                )
+                showMessage(err.message ?: "Delete failed")
+            }
+        }
+    }
+
+    fun buildPersonalShareIntent(item: PersonalFileItem): Intent {
+        val intent = fileManager.buildShareIntent(item)
+        viewModelScope.launch {
+            activityLogger.log(
+                operation = "FILE_SHARE",
+                provider = item.origin.label,
+                fileRef = item.displayName,
+                status = ActivityStatus.SUCCESS,
+                summary = "Prepared share intent for ${item.displayName}"
+            )
+        }
+        return intent
+    }
+
+    fun refreshStorageBreakdown() {
+        viewModelScope.launch {
+            _storageBreakdown.value = storageManager.measureStorage(preferences.value.management.maxCacheLimitMb)
+        }
+    }
+
+    fun clearAppCaches() {
+        viewModelScope.launch {
+            val freed = storageManager.clearThumbnailAndTempCache()
+            refreshStorageBreakdown()
+            showMessage("Cleared ${freed / 1024L} KB of app cache")
+        }
+    }
+
+    fun emptyTrashAndRefreshStorage() {
+        viewModelScope.launch {
+            val freed = storageManager.emptyTrashAndMeasure()
+            refreshStorageBreakdown()
+            showMessage("Trash emptied (${freed / 1024L} KB reclaimed)")
+        }
+    }
+
+    fun updateManagementPrefs(
+        maxCacheLimitMb: Int? = null,
+        autoCleanTempCache: Boolean? = null,
+        activityLogRetentionDays: Int? = null,
+        autoBackupEnabled: Boolean? = null,
+        autoBackupFrequencyDays: Int? = null
+    ) {
+        viewModelScope.launch {
+            prefsRepo.updateManagementSettings(
+                maxCacheLimitMb = maxCacheLimitMb,
+                autoCleanTempCache = autoCleanTempCache,
+                activityLogRetentionDays = activityLogRetentionDays,
+                autoBackupEnabled = autoBackupEnabled,
+                autoBackupFrequencyDays = autoBackupFrequencyDays
+            )
+            if (maxCacheLimitMb != null || autoCleanTempCache == true) {
+                storageManager.enforceCacheLimit(maxCacheLimitMb ?: preferences.value.management.maxCacheLimitMb)
+                refreshStorageBreakdown()
+            }
+            if (activityLogRetentionDays != null) {
+                activityLogger.pruneExpiredLogs(activityLogRetentionDays)
+            }
+        }
+    }
+
+    fun createLocalBackup(passphrase: String) {
+        viewModelScope.launch {
+            _backupBusy.value = true
+            backupManager.createLocalBackup(passphrase)
+                .onSuccess { rec ->
+                    refreshStorageBreakdown()
+                    showMessage("Backup created: ${rec.fileName}")
+                }
+                .onFailure { showMessage(it.message ?: "Backup failed") }
+            _backupBusy.value = false
+        }
+    }
+
+    fun exportBackupToUri(targetUri: Uri, passphrase: String) {
+        viewModelScope.launch {
+            _backupBusy.value = true
+            backupManager.createBackupToUri(targetUri, passphrase)
+                .onSuccess { rec ->
+                    refreshStorageBreakdown()
+                    showMessage("Exported backup: ${rec.fileName}")
+                }
+                .onFailure { showMessage(it.message ?: "Export failed") }
+            _backupBusy.value = false
+        }
+    }
+
+    fun verifyBackupRecord(record: BackupRecordEntity, passphrase: String) {
+        viewModelScope.launch {
+            _backupBusy.value = true
+            backupManager.verifyBackupRecord(record, passphrase)
+                .onSuccess { preview ->
+                    _backupPreviewState.value = preview
+                    showMessage("Verified OK: ${preview.header.itemCountSummary}")
+                }
+                .onFailure { showMessage(it.message ?: "Verification failed") }
+            _backupBusy.value = false
+        }
+    }
+
+    fun previewBackupUri(sourceUri: Uri, passphrase: String) {
+        viewModelScope.launch {
+            _backupBusy.value = true
+            backupManager.verifyAndPreviewBackup(sourceUri, passphrase)
+                .onSuccess { preview ->
+                    _backupPreviewState.value = preview
+                }
+                .onFailure { showMessage(it.message ?: "Could not open backup") }
+            _backupBusy.value = false
+        }
+    }
+
+    fun clearBackupPreview() {
+        _backupPreviewState.value = null
+    }
+
+    fun restoreBackupFromUri(sourceUri: Uri, passphrase: String, createSafetySnapshot: Boolean = true) {
+        viewModelScope.launch {
+            _backupBusy.value = true
+            backupManager.restoreBackup(sourceUri, passphrase, createSafetySnapshot)
+                .onSuccess { payload ->
+                    _backupPreviewState.value = null
+                    refreshPersonalFiles()
+                    showMessage("Restored ${payload.countSummary()}")
+                }
+                .onFailure { showMessage(it.message ?: "Restore failed") }
+            _backupBusy.value = false
+        }
+    }
+
+    fun deleteBackupRecord(record: BackupRecordEntity) {
+        viewModelScope.launch {
+            backupManager.deleteBackupRecord(record)
+            refreshStorageBreakdown()
+            showMessage("Deleted backup record")
+        }
+    }
+
+    fun exportPortableVaultBackup(targetUri: Uri, passphrase: String) {
+        viewModelScope.launch {
+            _backupBusy.value = true
+            backupManager.exportPortableVaultBackup(targetUri, passphrase)
+                .onSuccess { count ->
+                    refreshStorageBreakdown()
+                    showMessage("Exported $count encrypted vault item(s)")
+                }
+                .onFailure { showMessage(it.message ?: "Vault export failed") }
+            _backupBusy.value = false
+        }
+    }
+
+    fun restorePortableVaultBackup(sourceUri: Uri, passphrase: String) {
+        viewModelScope.launch {
+            _backupBusy.value = true
+            backupManager.restorePortableVaultBackup(sourceUri, passphrase)
+                .onSuccess { count ->
+                    refreshStorageBreakdown()
+                    showMessage("Imported $count encrypted item(s) into Vault")
+                }
+                .onFailure { showMessage(it.message ?: "Vault import failed") }
+            _backupBusy.value = false
+        }
+    }
+
+    fun pruneExpiredActivityLogs() {
+        viewModelScope.launch {
+            val removed = activityLogger.pruneExpiredLogs(preferences.value.management.activityLogRetentionDays)
+            showMessage("Removed $removed expired log entries")
+        }
+    }
+
+    fun clearAllActivityLogs() {
+        viewModelScope.launch {
+            activityLogger.clearAllLogs()
+            showMessage("Activity log cleared")
+        }
+    }
+
+    fun buildPermissionAudit(): List<PermissionAuditItem> {
+        val videoGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(app, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        }
+        val audioGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
+        } else {
+            videoGranted
+        }
+        val notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        } else true
+
+        return listOf(
+            PermissionAuditItem(
+                id = "perm_video",
+                title = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) "Read Video Library (READ_MEDIA_VIDEO)" else "Shared Storage (READ_EXTERNAL_STORAGE)",
+                description = "Lists local videos automatically without manual file picking.",
+                isGranted = videoGranted,
+                isRequiredForCore = false,
+                statusLabel = if (videoGranted) "Granted" else "Not Granted (SAF Picker still works)"
+            ),
+            PermissionAuditItem(
+                id = "perm_audio",
+                title = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) "Read Audio Library (READ_MEDIA_AUDIO)" else "Audio Media Access",
+                description = "Discovers local music and podcasts in the Audio tab.",
+                isGranted = audioGranted,
+                isRequiredForCore = false,
+                statusLabel = if (audioGranted) "Granted" else "Not Granted"
+            ),
+            PermissionAuditItem(
+                id = "perm_notif",
+                title = "Playback Notifications (POST_NOTIFICATIONS)",
+                description = "Displays media transport controls while playing in background.",
+                isGranted = notifGranted,
+                isRequiredForCore = false,
+                statusLabel = if (notifGranted) "Granted" else "Optional"
+            ),
+            PermissionAuditItem(
+                id = "perm_photos_saf",
+                title = "Photos & Documents (Zero-Permission Pickers)",
+                description = "Uses Android Photo Picker & SAF so broad image/all-files storage permissions are never requested.",
+                isGranted = true,
+                isRequiredForCore = false,
+                statusLabel = "Active (Scoped & Least-Privilege)"
+            )
+        )
     }
 
     fun clearHistory() {

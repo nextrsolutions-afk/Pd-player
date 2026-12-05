@@ -9,6 +9,7 @@ import android.os.Build
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -93,15 +94,19 @@ import com.example.domain.model.MediaItemModel
 import com.example.domain.model.MediaType
 import com.example.domain.model.ViewLayoutMode
 import com.example.ui.components.AddToPlaylistDialog
+import com.example.ui.components.CategoryPickerDialog
 import com.example.ui.components.MediaActionBottomSheet
 import com.example.ui.components.MediaInspectorDialog
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.RenameMediaDialog
 import com.example.ui.components.rememberVideoImageLoader
 import com.example.ui.navigation.PdRoute
+import com.example.ui.screens.ActivityDiagnosticsScreen
 import com.example.ui.screens.AudioPlayerScreen
+import com.example.ui.screens.BackupRestoreScreen
 import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.FavoritesScreen
+import com.example.ui.screens.FilesScreen
 import com.example.ui.screens.FolderDetailScreen
 import com.example.ui.screens.FoldersScreen
 import com.example.ui.screens.HomeScreen
@@ -109,10 +114,16 @@ import com.example.ui.screens.MusicScreen
 import com.example.ui.screens.NetworkStreamScreen
 import com.example.ui.screens.PlaylistDetailScreen
 import com.example.ui.screens.PlaylistsScreen
+import com.example.ui.screens.PrivacyCenterScreen
 import com.example.ui.screens.PrivateVaultScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.StorageManagerScreen
 import com.example.ui.screens.TrashScreen
 import com.example.ui.screens.VaultLockedPinView
+import com.example.playback.SceneDetectionState
+import com.example.playback.SubtitleGenerationState
+import com.example.ui.screens.AiSubtitleGeneratorContent
+import com.example.ui.screens.SceneChaptersSheet
 import com.example.ui.screens.VideoPlayerScreen
 import com.example.ui.screens.VideosScreen
 import com.example.ui.screens.findComponentActivity
@@ -120,6 +131,7 @@ import com.example.ui.theme.LocalPdAccents
 import com.example.ui.theme.PdAccentPair
 import com.example.ui.theme.PdPlayerTheme
 import com.example.ui.viewmodel.PdPlayerViewModel
+import com.pdplayer.core.PdSubtitleConverter
 
 private data class NavTab(
     val route: PdRoute,
@@ -168,6 +180,17 @@ fun PdPlayerApp(
     val isAppUnlocked by viewModel.isAppUnlocked.collectAsStateWithLifecycle()
     val wifiState by viewModel.wifiTransferState.collectAsStateWithLifecycle()
     val streamHistory by viewModel.streamHistory.collectAsStateWithLifecycle()
+    val selectedVideoCategory by viewModel.selectedVideoCategory.collectAsStateWithLifecycle()
+    val videoCategoryCounts by viewModel.videoCategoryCounts.collectAsStateWithLifecycle()
+    val aiSubtitleState by viewModel.subtitleGenerationState.collectAsStateWithLifecycle()
+    val sceneState by viewModel.sceneDetectionState.collectAsStateWithLifecycle()
+    val personalFiles by viewModel.personalFiles.collectAsStateWithLifecycle()
+    val personalFolders by viewModel.personalFolders.collectAsStateWithLifecycle()
+    val storageBreakdown by viewModel.storageBreakdown.collectAsStateWithLifecycle()
+    val activityLogs by viewModel.activityLogs.collectAsStateWithLifecycle()
+    val backupRecords by viewModel.backupRecords.collectAsStateWithLifecycle()
+    val backupPreviewState by viewModel.backupPreviewState.collectAsStateWithLifecycle()
+    val backupBusy by viewModel.backupBusy.collectAsStateWithLifecycle()
 
     val imageLoader = rememberVideoImageLoader()
 
@@ -176,6 +199,12 @@ fun PdPlayerApp(
     var playlistDialogForSelection by remember { mutableStateOf(false) }
     var renameDialogItem by remember { mutableStateOf<MediaItemModel?>(null) }
     var deleteConfirmItem by remember { mutableStateOf<MediaItemModel?>(null) }
+    var categoryPickerItem by remember { mutableStateOf<MediaItemModel?>(null) }
+    var pendingSubtitleExportContent by remember { mutableStateOf<String?>(null) }
+    var showSceneChaptersSheet by remember { mutableStateOf(false) }
+    var pendingBackupPassphrase by remember { mutableStateOf<String?>(null) }
+    var pendingPickedRestoreUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingVaultBackupPassphrase by remember { mutableStateOf<String?>(null) }
 
     // Permissions helper
     val requiredMediaPermissions = remember {
@@ -228,6 +257,60 @@ fun PdPlayerApp(
         }
     }
 
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.onPhotosPicked(uris)
+        }
+    }
+
+    val documentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.onDocumentsPicked(uris)
+        }
+    }
+
+    val exportBackupSafLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val pass = pendingBackupPassphrase
+        pendingBackupPassphrase = null
+        if (uri != null && !pass.isNullOrEmpty()) {
+            viewModel.exportBackupToUri(uri, pass)
+        }
+    }
+
+    val importBackupSafLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            pendingPickedRestoreUri = uri
+        }
+    }
+
+    val exportVaultBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val pass = pendingVaultBackupPassphrase
+        pendingVaultBackupPassphrase = null
+        if (uri != null && !pass.isNullOrEmpty()) {
+            viewModel.exportPortableVaultBackup(uri, pass)
+        }
+    }
+
+    val importVaultBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val pass = pendingVaultBackupPassphrase
+        pendingVaultBackupPassphrase = null
+        if (uri != null && !pass.isNullOrEmpty()) {
+            viewModel.restorePortableVaultBackup(uri, pass)
+        }
+    }
+
     val subtitlePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -236,6 +319,54 @@ fun PdPlayerApp(
                 result.onSuccess { fmt -> viewModel.showMessage("Subtitle loaded ($fmt)") }
                     .onFailure { err -> viewModel.showMessage(err.message ?: "Unsupported subtitle") }
             }
+        }
+    }
+
+    val exportSrtLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/x-subrip")
+    ) { uri ->
+        val content = pendingSubtitleExportContent
+        pendingSubtitleExportContent = null
+        if (uri != null && content != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(content.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess { viewModel.showMessage("Exported .SRT subtitle") }
+                .onFailure { viewModel.showMessage(it.message ?: "Failed to export .SRT") }
+        }
+    }
+
+    val exportVttLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/vtt")
+    ) { uri ->
+        val content = pendingSubtitleExportContent
+        pendingSubtitleExportContent = null
+        if (uri != null && content != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(content.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess { viewModel.showMessage("Exported .VTT subtitle") }
+                .onFailure { viewModel.showMessage(it.message ?: "Failed to export .VTT") }
+        }
+    }
+
+    fun launchSubtitleTextExport(format: String, rawContent: String?) {
+        if (rawContent.isNullOrBlank()) {
+            viewModel.showMessage("No subtitle cues available to export")
+            return
+        }
+        val baseName = (playbackState.currentItem?.title ?: "subtitles")
+            .replace(Regex("""[^a-zA-Z0-9._-]"""), "_")
+            .take(40)
+            .ifBlank { "subtitles" }
+        pendingSubtitleExportContent = rawContent
+        viewModel.suppressNextAppLockOnce()
+        if (format.equals("srt", ignoreCase = true)) {
+            exportSrtLauncher.launch("$baseName.srt")
+        } else {
+            exportVttLauncher.launch("$baseName.vtt")
         }
     }
 
@@ -586,7 +717,8 @@ fun PdPlayerApp(
                                 onNavigateNetwork = { navController.navigate(PdRoute.NetworkStream) },
                                 onNavigateEqualizer = { navController.navigate(PdRoute.Equalizer) },
                                 onNavigateTrash = { navController.navigate(PdRoute.Trash) },
-                                onNavigateFavorites = { navController.navigate(PdRoute.Favorites) }
+                                onNavigateFavorites = { navController.navigate(PdRoute.Favorites) },
+                                onNavigateFiles = { navController.navigate(PdRoute.Files) }
                             )
                         }
 
@@ -625,7 +757,10 @@ fun PdPlayerApp(
                                 onClearSelection = viewModel::clearSelection,
                                 onMoveSelectedToVault = viewModel::moveSelectedToVault,
                                 onAddSelectedToPlaylist = { playlistDialogForSelection = true },
-                                onMoreClick = { actionSheetItem = it }
+                                onMoreClick = { actionSheetItem = it },
+                                selectedCategory = selectedVideoCategory,
+                                categoryCounts = videoCategoryCounts,
+                                onSelectCategory = viewModel::selectVideoCategory
                             )
                         }
 
@@ -810,7 +945,9 @@ fun PdPlayerApp(
                                 },
                                 onUpdateGestures = viewModel::updateGestures,
                                 onUpdateSubtitles = viewModel::updateSubtitles,
-                                onUpdatePrivacy = viewModel::updatePrivacyFlags,
+                                onUpdatePrivacy = { appLock, bio, timeout, lockScreen, pbPin ->
+                                    viewModel.updatePrivacyFlags(appLock, bio, timeout, lockScreen, pbPin)
+                                },
                                 onClearHistory = viewModel::clearHistory,
                                 onNavigateEqualizer = { navController.navigate(PdRoute.Equalizer) },
                                 onNavigateVault = { navController.navigate(PdRoute.PrivateVault) },
@@ -823,7 +960,15 @@ fun PdPlayerApp(
                                 onNavigateFolders = { navController.navigate(PdRoute.Folders) },
                                 onNavigatePlaylists = { navController.navigate(PdRoute.Playlists) },
                                 onNavigateFavorites = { navController.navigate(PdRoute.Favorites) },
-                                rootTestTag = "me_screen"
+                                onNavigateFiles = { navController.navigate(PdRoute.Files) },
+                                onNavigateStorage = { navController.navigate(PdRoute.StorageManager) },
+                                onNavigatePrivacyCenter = { navController.navigate(PdRoute.PrivacyCenter) },
+                                onNavigateBackupRestore = { navController.navigate(PdRoute.BackupRestore) },
+                                onNavigateActivityLogs = { navController.navigate(PdRoute.ActivityDiagnostics) },
+                                rootTestTag = "me_screen",
+                                onToggleSceneDetection = { enabled ->
+                                    viewModel.updateUiAndLibraryPrefs(sceneDetectionEnabled = enabled)
+                                }
                             )
                         }
 
@@ -844,14 +989,24 @@ fun PdPlayerApp(
                                 },
                                 onUpdateGestures = viewModel::updateGestures,
                                 onUpdateSubtitles = viewModel::updateSubtitles,
-                                onUpdatePrivacy = viewModel::updatePrivacyFlags,
+                                onUpdatePrivacy = { appLock, bio, timeout, lockScreen, pbPin ->
+                                    viewModel.updatePrivacyFlags(appLock, bio, timeout, lockScreen, pbPin)
+                                },
                                 onClearHistory = viewModel::clearHistory,
                                 onNavigateEqualizer = { navController.navigate(PdRoute.Equalizer) },
                                 onNavigateVault = { navController.navigate(PdRoute.PrivateVault) },
                                 onNavigateTrash = { navController.navigate(PdRoute.Trash) },
                                 onNavigateNetwork = { navController.navigate(PdRoute.NetworkStream) },
+                                onNavigateFiles = { navController.navigate(PdRoute.Files) },
+                                onNavigateStorage = { navController.navigate(PdRoute.StorageManager) },
+                                onNavigatePrivacyCenter = { navController.navigate(PdRoute.PrivacyCenter) },
+                                onNavigateBackupRestore = { navController.navigate(PdRoute.BackupRestore) },
+                                onNavigateActivityLogs = { navController.navigate(PdRoute.ActivityDiagnostics) },
                                 showTopBackButton = true,
-                                onBackScreen = { navController.popBackStack() }
+                                onBackScreen = { navController.popBackStack() },
+                                onToggleSceneDetection = { enabled ->
+                                    viewModel.updateUiAndLibraryPrefs(sceneDetectionEnabled = enabled)
+                                }
                             )
                         }
 
@@ -911,7 +1066,48 @@ fun PdPlayerApp(
                                     }
                                 },
                                 onVerifyPin = viewModel::verifyVaultPinDetailed,
-                                onRetry = { viewModel.playbackController.retryCurrentMedia() }
+                                onRetry = { viewModel.playbackController.retryCurrentMedia() },
+                                onSaveCustomSpeedPreset = viewModel::saveCustomSpeedPreset,
+                                onRemoveCustomSpeedPreset = viewModel::removeCustomSpeedPreset,
+                                onChangeLongPressSpeed = viewModel::updateLongPressSpeedMultiplier,
+                                onApplyEditedCues = viewModel::applyGeneratedOrEditedCues,
+                                onExportSubtitles = { fmt ->
+                                    launchSubtitleTextExport(
+                                        fmt,
+                                        viewModel.playbackController.exportLoadedSubtitles(fmt)
+                                    )
+                                },
+                                aiSubtitleTabContent = { onCloseSheet ->
+                                    AiSubtitleGeneratorContent(
+                                        currentItem = playbackState.currentItem,
+                                        generationState = aiSubtitleState,
+                                        isOnDeviceSpeechSupported = viewModel.isOnDeviceSpeechSupported,
+                                        availableStorageMb = viewModel.availableStorageMb,
+                                        onStartGeneration = viewModel::startAiSubtitleGeneration,
+                                        onCancelGeneration = viewModel::cancelAiSubtitleGeneration,
+                                        onRequestLanguagePack = viewModel::requestOfflineSpeechPack,
+                                        onApplyCues = viewModel::applyGeneratedOrEditedCues,
+                                        onExportSrt = {
+                                            val completed = aiSubtitleState as? SubtitleGenerationState.Completed
+                                            val text = completed?.let { PdSubtitleConverter.cuesToSrt(it.cues) }
+                                            launchSubtitleTextExport("srt", text)
+                                        },
+                                        onExportVtt = {
+                                            val completed = aiSubtitleState as? SubtitleGenerationState.Completed
+                                            val text = completed?.let { PdSubtitleConverter.cuesToWebVtt(it.cues) }
+                                            launchSubtitleTextExport("vtt", text)
+                                        },
+                                        onResetError = viewModel::resetAiSubtitleState,
+                                        onCloseSheet = onCloseSheet
+                                    )
+                                },
+                                onOpenScenes = {
+                                    viewModel.detectScenesForCurrentVideo(forceRescan = false)
+                                    showSceneChaptersSheet = true
+                                },
+                                sceneCountBadge = (sceneState as? SceneDetectionState.Completed)
+                                    ?.takeIf { it.mediaUri == playbackState.currentItem?.uri?.toString() }
+                                    ?.chapters?.size ?: 0
                             )
                         }
 
@@ -1001,6 +1197,149 @@ fun PdPlayerApp(
                                 onEmptyTrash = viewModel::emptyTrash
                             )
                         }
+
+                        composable<PdRoute.Files> {
+                            FilesScreen(
+                                files = personalFiles,
+                                folders = personalFolders,
+                                imageLoader = imageLoader,
+                                confirmBeforeSharing = prefs.privacy.confirmBeforeSharingFiles,
+                                layoutMode = prefs.viewLayoutMode,
+                                onToggleLayout = {
+                                    val next = if (prefs.viewLayoutMode == ViewLayoutMode.LIST) ViewLayoutMode.GRID else ViewLayoutMode.LIST
+                                    viewModel.updateUiAndLibraryPrefs(viewLayoutMode = next)
+                                },
+                                onBack = { navController.popBackStack() },
+                                onRefresh = viewModel::refreshPersonalFiles,
+                                onPickPhotos = {
+                                    viewModel.suppressNextAppLockOnce()
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                onPickDocuments = {
+                                    viewModel.suppressNextAppLockOnce()
+                                    documentPickerLauncher.launch(arrayOf("*/*"))
+                                },
+                                onPickSafFolder = {
+                                    viewModel.suppressNextAppLockOnce()
+                                    safFolderLauncher.launch(null)
+                                },
+                                onPlayMedia = { file ->
+                                    val playable = file.playableMedia ?: return@FilesScreen
+                                    launchMediaPlayer(playable, listOf(playable))
+                                },
+                                onOpenDocumentExternal = { file ->
+                                    runCatching {
+                                        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                                            setDataAndType(file.uri, file.mimeType.ifBlank { "*/*" })
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(Intent.createChooser(viewIntent, "Open Document"))
+                                    }.onFailure {
+                                        viewModel.showMessage("No app installed to open ${file.displayName}")
+                                    }
+                                },
+                                onShareFile = { file ->
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(viewModel.buildPersonalShareIntent(file), "Share File"))
+                                    }.onFailure { err ->
+                                        viewModel.showMessage(err.message ?: "Unable to share file")
+                                    }
+                                },
+                                onRenameFile = viewModel::renamePersonalFile,
+                                onCopyFile = viewModel::copyPersonalFile,
+                                onDeleteFile = viewModel::deletePersonalFile,
+                                onToggleFavorite = { file ->
+                                    file.playableMedia?.let { viewModel.toggleFavorite(it) }
+                                }
+                            )
+                        }
+
+                        composable<PdRoute.StorageManager> {
+                            StorageManagerScreen(
+                                breakdown = storageBreakdown,
+                                preferences = prefs,
+                                onBack = { navController.popBackStack() },
+                                onRefresh = viewModel::refreshStorageBreakdown,
+                                onClearCaches = viewModel::clearAppCaches,
+                                onEmptyTrash = viewModel::emptyTrashAndRefreshStorage,
+                                onUpdateCacheLimitMb = { mb -> viewModel.updateManagementPrefs(maxCacheLimitMb = mb) },
+                                onUpdateAutoCleanTemp = { enabled -> viewModel.updateManagementPrefs(autoCleanTempCache = enabled) },
+                                onNavigateBackups = { navController.navigate(PdRoute.BackupRestore) }
+                            )
+                        }
+
+                        composable<PdRoute.PrivacyCenter> {
+                            val auditItems = remember(prefs, libState.hasMediaPermission) {
+                                viewModel.buildPermissionAudit()
+                            }
+                            PrivacyCenterScreen(
+                                preferences = prefs,
+                                permissionAudit = auditItems,
+                                onBack = { navController.popBackStack() },
+                                onRequestMediaPermission = {
+                                    viewModel.suppressNextAppLockOnce()
+                                    permissionLauncher.launch(requiredMediaPermissions)
+                                },
+                                onUpdatePrivacyFlags = viewModel::updatePrivacyFlags,
+                                onUpdateLogRetentionDays = { days -> viewModel.updateManagementPrefs(activityLogRetentionDays = days) },
+                                onNavigateVault = { navController.navigate(PdRoute.PrivateVault) },
+                                onNavigateLogs = { navController.navigate(PdRoute.ActivityDiagnostics) }
+                            )
+                        }
+
+                        composable<PdRoute.BackupRestore> {
+                            BackupRestoreScreen(
+                                preferences = prefs,
+                                records = backupRecords,
+                                backupPreview = backupPreviewState,
+                                isBusy = backupBusy,
+                                isVaultUnlocked = isVaultUnlocked,
+                                pendingPickedRestoreUri = pendingPickedRestoreUri,
+                                onClearPendingPickedRestoreUri = { pendingPickedRestoreUri = null },
+                                onBack = { navController.popBackStack() },
+                                onCreateLocalBackup = viewModel::createLocalBackup,
+                                onRequestExportSafBackup = { pass ->
+                                    pendingBackupPassphrase = pass
+                                    viewModel.suppressNextAppLockOnce()
+                                    exportBackupSafLauncher.launch("pdplayer_backup.pdbak")
+                                },
+                                onLaunchPickBackupFile = {
+                                    viewModel.suppressNextAppLockOnce()
+                                    importBackupSafLauncher.launch(arrayOf("*/*"))
+                                },
+                                onVerifyRecord = viewModel::verifyBackupRecord,
+                                onPreviewUri = viewModel::previewBackupUri,
+                                onClearPreview = viewModel::clearBackupPreview,
+                                onRestoreUri = viewModel::restoreBackupFromUri,
+                                onDeleteRecord = viewModel::deleteBackupRecord,
+                                onUpdateSchedule = { enabled, days ->
+                                    viewModel.updateManagementPrefs(autoBackupEnabled = enabled, autoBackupFrequencyDays = days)
+                                },
+                                onOpenVault = { navController.navigate(PdRoute.PrivateVault) },
+                                onRequestExportVaultBackup = { pass ->
+                                    pendingVaultBackupPassphrase = pass
+                                    viewModel.suppressNextAppLockOnce()
+                                    exportVaultBackupLauncher.launch("pdplayer_vault.pdvaultbak")
+                                },
+                                onLaunchRestoreVaultBackup = { pass ->
+                                    pendingVaultBackupPassphrase = pass
+                                    viewModel.suppressNextAppLockOnce()
+                                    importVaultBackupLauncher.launch(arrayOf("*/*"))
+                                }
+                            )
+                        }
+
+                        composable<PdRoute.ActivityDiagnostics> {
+                            ActivityDiagnosticsScreen(
+                                logs = activityLogs,
+                                retentionDays = prefs.management.activityLogRetentionDays,
+                                onBack = { navController.popBackStack() },
+                                onPruneExpired = viewModel::pruneExpiredActivityLogs,
+                                onClearAll = viewModel::clearAllActivityLogs
+                            )
+                        }
                     }
                 }
             }
@@ -1029,7 +1368,16 @@ fun PdPlayerApp(
                     }
                 },
                 onInspect = { viewModel.inspectItem(item) },
-                onDelete = { deleteConfirmItem = item }
+                onDelete = { deleteConfirmItem = item },
+                onChangeCategory = { categoryPickerItem = item }
+            )
+        }
+
+        categoryPickerItem?.let { item ->
+            CategoryPickerDialog(
+                currentCategory = item.category,
+                onSelectCategory = { cat -> viewModel.setMediaCategoryOverride(item, cat) },
+                onDismiss = { categoryPickerItem = null }
             )
         }
 
@@ -1081,6 +1429,24 @@ fun PdPlayerApp(
             MediaInspectorDialog(
                 info = info,
                 onDismiss = viewModel::dismissInspector
+            )
+        }
+
+        if (showSceneChaptersSheet) {
+            val activeUri = playbackState.currentItem?.uri?.toString()
+            val scopedSceneState = when (val s = sceneState) {
+                is SceneDetectionState.Completed -> if (s.mediaUri == activeUri) s else SceneDetectionState.Idle
+                is SceneDetectionState.Running -> if (s.mediaUri == activeUri) s else SceneDetectionState.Idle
+                else -> s
+            }
+            SceneChaptersSheet(
+                state = scopedSceneState,
+                sceneDetectionEnabled = prefs.sceneDetectionEnabled,
+                currentPositionMs = playbackState.positionMs,
+                onStartScan = { force -> viewModel.detectScenesForCurrentVideo(forceRescan = force) },
+                onCancelScan = viewModel::cancelSceneDetection,
+                onJumpToTimestamp = { ts -> viewModel.playbackController.seekTo(ts) },
+                onDismiss = { showSceneChaptersSheet = false }
             )
         }
     }

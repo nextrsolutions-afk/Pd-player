@@ -2,6 +2,7 @@ package com.example.playback
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -13,14 +14,19 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import com.example.MainActivity
 import com.example.PdPlayerApplication
 import com.example.data.local.vault.VaultEncryptedDataSource
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -90,6 +96,13 @@ class PdPlaybackService : MediaSessionService() {
 
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                 val scheme = mediaItem?.localConfiguration?.uri?.scheme?.lowercase()
+                if (scheme == VaultEncryptedDataSource.SCHEME &&
+                    !app.container.privacyVaultManager.isVaultUnlocked.value
+                ) {
+                    exoPlayer.stop()
+                    exoPlayer.clearMediaItems()
+                    return
+                }
                 val isNetwork = scheme == "http" || scheme == "https" || scheme == "rtsp"
                 exoPlayer.setWakeMode(if (isNetwork) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
             }
@@ -137,8 +150,40 @@ class PdPlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        val sessionCallback = object : MediaSession.Callback {
+            override fun onConnect(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo
+            ): MediaSession.ConnectionResult {
+                val base = super.onConnect(session, controller)
+                val sessionCommands = base.availableSessionCommands
+                    .buildUpon()
+                    .add(SessionCommand(ACTION_SET_SEEK_EXACT, Bundle.EMPTY))
+                    .build()
+                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                    .setAvailableSessionCommands(sessionCommands)
+                    .setAvailablePlayerCommands(base.availablePlayerCommands)
+                    .build()
+            }
+
+            override fun onCustomCommand(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                customCommand: SessionCommand,
+                args: Bundle
+            ): ListenableFuture<SessionResult> {
+                if (customCommand.customAction == ACTION_SET_SEEK_EXACT) {
+                    val exact = args.getBoolean(EXTRA_EXACT, false)
+                    exoPlayer.setSeekParameters(if (exact) SeekParameters.EXACT else SeekParameters.DEFAULT)
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                return super.onCustomCommand(session, controller, customCommand, args)
+            }
+        }
+
         val session = MediaSession.Builder(this, exoPlayer)
             .setSessionActivity(sessionIntent)
+            .setCallback(sessionCallback)
             .build()
 
         setMediaNotificationProvider(
@@ -236,5 +281,10 @@ class PdPlaybackService : MediaSessionService() {
             active?.close()
             active = null
         }
+    }
+
+    companion object {
+        const val ACTION_SET_SEEK_EXACT = "com.pdplayer.SET_SEEK_EXACT"
+        const val EXTRA_EXACT = "exact"
     }
 }
