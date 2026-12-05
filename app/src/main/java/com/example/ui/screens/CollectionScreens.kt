@@ -1,7 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,6 +20,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
@@ -47,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,6 +63,7 @@ import com.example.domain.model.FolderModel
 import com.example.domain.model.MediaItemModel
 import com.example.ui.components.FormatUtils
 import com.example.ui.components.MediaListItemRow
+import com.example.ui.theme.LocalPdAccents
 
 @Composable
 fun FoldersScreen(
@@ -84,6 +90,7 @@ fun FoldersScreen(
         if (folders.isEmpty()) {
             BoxEmptyMessage("No folders discovered yet. Use Browse SAF to pick any directory.")
         } else {
+            val accents = LocalPdAccents.current
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 300.dp),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 100.dp),
@@ -94,26 +101,37 @@ fun FoldersScreen(
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .border(1.dp, accents.amber.accent.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
                             .clickable { onFolderClick(folder) },
+                        shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {
                         Row(
                             modifier = Modifier.padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                Icons.Default.Folder,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(34.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(accents.amber.container),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Default.Folder,
+                                    contentDescription = null,
+                                    tint = accents.amber.accent,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(folder.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
                                     text = "${folder.videoCount} videos • ${folder.audioCount} audio • ${FormatUtils.formatSize(folder.totalSizeBytes)}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = accents.amber.accent
                                 )
                             }
                         }
@@ -190,6 +208,7 @@ fun PlaylistsScreen(
         if (playlists.isEmpty()) {
             BoxEmptyMessage("No playlists yet. Tap New to organize your videos and music.")
         } else {
+            val accents = LocalPdAccents.current
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 300.dp),
                 contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 100.dp),
@@ -200,23 +219,34 @@ fun PlaylistsScreen(
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .border(1.dp, accents.emerald.accent.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
                             .clickable { onOpenPlaylist(pl) },
+                        shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {
                         Row(
                             modifier = Modifier.padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.PlaylistPlay,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(32.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(accents.emerald.container),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.PlaylistPlay,
+                                    contentDescription = null,
+                                    tint = accents.emerald.accent,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(pl.name, style = MaterialTheme.typography.titleMedium)
-                                Text("${pl.itemCount} items", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${pl.itemCount} items", style = MaterialTheme.typography.bodySmall, color = accents.emerald.accent)
                             }
                             IconButton(onClick = { renaming = pl }) {
                                 Icon(Icons.Default.DriveFileRenameOutline, contentDescription = "Rename playlist")
@@ -357,6 +387,7 @@ fun FavoritesScreen(
         if (favorites.isEmpty()) {
             BoxEmptyMessage("No favorites yet. Tap the heart icon in any media menu to star your top picks.")
         } else {
+            val accents = LocalPdAccents.current
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 300.dp),
                 contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 100.dp),
@@ -365,18 +396,31 @@ fun FavoritesScreen(
             ) {
                 gridItems(favorites, key = { it.uri }) { fav ->
                     Card(
-                        modifier = Modifier.fillMaxWidth().clickable { onPlayFavorite(fav) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .border(1.dp, accents.coral.accent.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
+                            .clickable { onPlayFavorite(fav) },
+                        shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {
                         Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Favorite, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(accents.coral.container),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Favorite, contentDescription = null, tint = accents.coral.accent)
+                            }
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(fav.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
                                     "${fav.mediaType} • ${FormatUtils.formatDuration(fav.durationMs)} • ${FormatUtils.formatSize(fav.sizeBytes)}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = accents.coral.accent
                                 )
                             }
                             IconButton(onClick = { onRemoveFavorite(fav) }) {

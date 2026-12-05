@@ -6,9 +6,51 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.PlayerThemeStyle
+
+@Immutable
+data class PdAccentPair(
+    val accent: Color,
+    val container: Color
+)
+
+@Immutable
+data class PdAccentPalette(
+    val isDark: Boolean,
+    val cyan: PdAccentPair,
+    val violet: PdAccentPair,
+    val emerald: PdAccentPair,
+    val amber: PdAccentPair,
+    val coral: PdAccentPair,
+    val sky: PdAccentPair
+)
+
+private val DarkAccentPalette = PdAccentPalette(
+    isDark = true,
+    cyan = PdAccentPair(AccentCyanDark, AccentCyanContainerDark),
+    violet = PdAccentPair(AccentVioletDark, AccentVioletContainerDark),
+    emerald = PdAccentPair(AccentEmeraldDark, AccentEmeraldContainerDark),
+    amber = PdAccentPair(AccentAmberDark, AccentAmberContainerDark),
+    coral = PdAccentPair(AccentCoralDark, AccentCoralContainerDark),
+    sky = PdAccentPair(AccentSkyDark, AccentSkyContainerDark)
+)
+
+private val LightAccentPalette = PdAccentPalette(
+    isDark = false,
+    cyan = PdAccentPair(AccentCyanLight, AccentCyanContainerLight),
+    violet = PdAccentPair(AccentVioletLight, AccentVioletContainerLight),
+    emerald = PdAccentPair(AccentEmeraldLight, AccentEmeraldContainerLight),
+    amber = PdAccentPair(AccentAmberLight, AccentAmberContainerLight),
+    coral = PdAccentPair(AccentCoralLight, AccentCoralContainerLight),
+    sky = PdAccentPair(AccentSkyLight, AccentSkyContainerLight)
+)
+
+val LocalPdAccents = staticCompositionLocalOf { DarkAccentPalette }
 
 private val MidnightCinemaScheme = darkColorScheme(
     primary = CyanElectric,
@@ -101,6 +143,7 @@ fun PdPlayerTheme(
     themeStyle: PlayerThemeStyle = PlayerThemeStyle.MIDNIGHT_CINEMA,
     content: @Composable () -> Unit
 ) {
+    val isDaylight = themeStyle == PlayerThemeStyle.DAYLIGHT_LIGHT
     val colorScheme = when (themeStyle) {
         PlayerThemeStyle.MIDNIGHT_CINEMA -> MidnightCinemaScheme
         PlayerThemeStyle.AMOLED_BLACK -> AmoledScheme
@@ -108,11 +151,14 @@ fun PdPlayerTheme(
         PlayerThemeStyle.OCEANIC_TEAL -> OceanicTealScheme
         PlayerThemeStyle.DAYLIGHT_LIGHT -> DaylightScheme
     }
+    val accents = if (isDaylight) LightAccentPalette else DarkAccentPalette
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = PdTypography,
-        shapes = PdShapes,
-        content = content
-    )
+    CompositionLocalProvider(LocalPdAccents provides accents) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = PdTypography,
+            shapes = PdShapes,
+            content = content
+        )
+    }
 }

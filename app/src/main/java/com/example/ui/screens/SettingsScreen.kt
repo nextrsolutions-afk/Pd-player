@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -44,6 +46,7 @@ import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -68,6 +71,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
@@ -84,6 +89,8 @@ import com.example.domain.model.SubtitleStyleConfig
 import com.example.playback.PdMediaCodecSelector
 import com.example.playback.SubtitleConverter
 import com.example.ui.components.CompactSearchBar
+import com.example.ui.theme.LocalPdAccents
+import com.example.ui.theme.PdAccentPair
 
 private enum class SettingsCategory(
     val title: String,
@@ -312,6 +319,16 @@ private fun SettingsOverviewList(
     onNavigateFavorites: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val accents = LocalPdAccents.current
+    fun accentForCategory(cat: SettingsCategory): PdAccentPair = when (cat) {
+        SettingsCategory.PLAYBACK -> accents.cyan
+        SettingsCategory.GESTURES -> accents.violet
+        SettingsCategory.SUBTITLES -> accents.amber
+        SettingsCategory.APPEARANCE -> accents.coral
+        SettingsCategory.PRIVACY -> accents.sky
+        SettingsCategory.NETWORK_DIAGNOSTICS -> accents.emerald
+    }
+
     val q = searchQuery.trim().lowercase()
     val playerGroup = listOf(
         SettingsCategory.PLAYBACK,
@@ -346,6 +363,7 @@ private fun SettingsOverviewList(
                 Text(
                     text = headerTitle,
                     style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier.semantics { heading() }
                 )
             }
@@ -361,17 +379,41 @@ private fun SettingsOverviewList(
 
         if (showMeHubSection && q.isEmpty()) {
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(
+                            width = 1.dp,
+                            brush = Brush.linearGradient(
+                                listOf(accents.cyan.accent.copy(alpha = 0.55f), accents.coral.accent.copy(alpha = 0.55f))
+                            ),
+                            shape = RoundedCornerShape(18.dp)
+                        ),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(accents.cyan.accent, accents.violet.accent, accents.coral.accent)
+                                        )
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Person, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                            }
                             Column {
-                                Text("My Library & Preferences", style = MaterialTheme.typography.titleMedium)
+                                Text("My Library & Preferences", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                 if (meSummaryText.isNotEmpty()) {
                                     Text(
                                         text = meSummaryText,
@@ -385,30 +427,10 @@ private fun SettingsOverviewList(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            AssistChip(
-                                onClick = onNavigateVideos,
-                                label = { Text("Videos") },
-                                leadingIcon = { Icon(Icons.Default.VideoLibrary, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                modifier = Modifier.testTag("me_videos_chip")
-                            )
-                            AssistChip(
-                                onClick = onNavigateFolders,
-                                label = { Text("Folders") },
-                                leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                modifier = Modifier.testTag("me_folders_chip")
-                            )
-                            AssistChip(
-                                onClick = onNavigatePlaylists,
-                                label = { Text("Playlists") },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                modifier = Modifier.testTag("me_playlists_chip")
-                            )
-                            AssistChip(
-                                onClick = onNavigateFavorites,
-                                label = { Text("Favorites") },
-                                leadingIcon = { Icon(Icons.Default.Favorite, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                modifier = Modifier.testTag("me_favorites_chip")
-                            )
+                            MeColoredChip("Videos", Icons.Default.VideoLibrary, accents.cyan, onNavigateVideos, "me_videos_chip")
+                            MeColoredChip("Folders", Icons.Default.Folder, accents.amber, onNavigateFolders, "me_folders_chip")
+                            MeColoredChip("Playlists", Icons.AutoMirrored.Filled.PlaylistPlay, accents.emerald, onNavigatePlaylists, "me_playlists_chip")
+                            MeColoredChip("Favorites", Icons.Default.Favorite, accents.coral, onNavigateFavorites, "me_favorites_chip")
                         }
                     }
                 }
@@ -424,6 +446,7 @@ private fun SettingsOverviewList(
                     title = cat.title,
                     summary = categorySummary(cat, preferences),
                     icon = cat.icon,
+                    accentPair = accentForCategory(cat),
                     selected = selectedCategory == cat,
                     testTag = cat.testTag,
                     onClick = { onSelectCategory(cat) }
@@ -435,6 +458,7 @@ private fun SettingsOverviewList(
                         title = "Audio Enhancement & Equalizer",
                         summary = "Preset: ${preferences.audioFx.presetName} • Boost ${preferences.audioFx.volumeBoostPercent}%",
                         icon = Icons.Default.Equalizer,
+                        accentPair = accents.emerald,
                         selected = false,
                         testTag = "settings_category_audio",
                         onClick = onNavigateEqualizer
@@ -453,6 +477,7 @@ private fun SettingsOverviewList(
                     title = cat.title,
                     summary = categorySummary(cat, preferences),
                     icon = cat.icon,
+                    accentPair = accentForCategory(cat),
                     selected = selectedCategory == cat,
                     testTag = cat.testTag,
                     onClick = { onSelectCategory(cat) }
@@ -460,6 +485,32 @@ private fun SettingsOverviewList(
             }
         }
     }
+}
+
+@Composable
+private fun MeColoredChip(
+    label: String,
+    icon: ImageVector,
+    accentPair: PdAccentPair,
+    onClick: () -> Unit,
+    tag: String
+) {
+    AssistChip(
+        onClick = onClick,
+        label = { Text(label, fontWeight = FontWeight.Medium) },
+        colors = AssistChipDefaults.assistChipColors(
+            containerColor = accentPair.container.copy(alpha = 0.78f),
+            labelColor = MaterialTheme.colorScheme.onSurface
+        ),
+        border = AssistChipDefaults.assistChipBorder(
+            enabled = true,
+            borderColor = accentPair.accent.copy(alpha = 0.4f)
+        ),
+        leadingIcon = {
+            Icon(icon, contentDescription = null, tint = accentPair.accent, modifier = Modifier.size(16.dp))
+        },
+        modifier = Modifier.testTag(tag)
+    )
 }
 
 private fun categorySummary(cat: SettingsCategory, prefs: PlayerPreferences): String = when (cat) {
@@ -493,12 +544,13 @@ private fun SettingsCategoryRowCard(
     title: String,
     summary: String,
     icon: ImageVector,
+    accentPair: PdAccentPair,
     selected: Boolean,
     testTag: String,
     onClick: () -> Unit
 ) {
     val containerColor = if (selected) {
-        MaterialTheme.colorScheme.primaryContainer
+        accentPair.container.copy(alpha = 0.85f)
     } else {
         MaterialTheme.colorScheme.surface
     }
@@ -506,8 +558,14 @@ private fun SettingsCategoryRowCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = accentPair.accent.copy(alpha = if (selected) 0.65f else 0.22f),
+                shape = RoundedCornerShape(16.dp)
+            )
             .clickable(onClick = onClick)
             .testTag(testTag),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = containerColor)
     ) {
         Row(
@@ -518,15 +576,16 @@ private fun SettingsCategoryRowCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(42.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                    .background(accentPair.container)
+                    .border(1.dp, accentPair.accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
+                    tint = accentPair.accent
                 )
             }
             Spacer(Modifier.width(14.dp))
@@ -549,7 +608,7 @@ private fun SettingsCategoryRowCard(
             Icon(
                 imageVector = Icons.Default.ChevronRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                tint = accentPair.accent.copy(alpha = 0.8f)
             )
         }
     }
@@ -917,11 +976,26 @@ private fun SettingsCard(
     icon: ImageVector,
     content: @Composable () -> Unit
 ) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+    val accents = LocalPdAccents.current
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(18.dp)),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Text(title, style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(accents.cyan.container),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(icon, contentDescription = null, tint = accents.cyan.accent, modifier = Modifier.size(18.dp))
+                }
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.height(4.dp))
             content()

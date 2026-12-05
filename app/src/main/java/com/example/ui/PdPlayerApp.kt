@@ -14,6 +14,7 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -40,15 +41,18 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -68,6 +72,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -110,6 +116,8 @@ import com.example.ui.screens.VaultLockedPinView
 import com.example.ui.screens.VideoPlayerScreen
 import com.example.ui.screens.VideosScreen
 import com.example.ui.screens.findComponentActivity
+import com.example.ui.theme.LocalPdAccents
+import com.example.ui.theme.PdAccentPair
 import com.example.ui.theme.PdPlayerTheme
 import com.example.ui.viewmodel.PdPlayerViewModel
 
@@ -364,6 +372,15 @@ fun PdPlayerApp(
             return@PdPlayerTheme
         }
 
+        val accents = LocalPdAccents.current
+        fun accentForTab(tag: String): PdAccentPair = when (tag) {
+            "nav_home" -> accents.cyan
+            "nav_audio" -> accents.violet
+            "nav_transfer" -> accents.emerald
+            "nav_me" -> accents.coral
+            else -> accents.cyan
+        }
+
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useRail = maxWidth >= 600.dp && !isFullScreenPlayer
 
@@ -374,6 +391,7 @@ fun PdPlayerApp(
                     ) {
                         MAIN_TABS.forEach { tab ->
                             val selected = currentDest?.hasRoute(tab.route::class) == true
+                            val pair = accentForTab(tab.tag)
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = {
@@ -384,6 +402,11 @@ fun PdPlayerApp(
                                 },
                                 icon = { Icon(tab.icon, contentDescription = tab.label) },
                                 label = { Text(tab.label) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = pair.accent,
+                                    selectedTextColor = pair.accent,
+                                    indicatorColor = pair.container
+                                ),
                                 modifier = Modifier.testTag(tab.tag)
                             )
                         }
@@ -406,15 +429,43 @@ fun PdPlayerApp(
                                     }
                                 },
                                 title = {
-                                    Text(
-                                        text = collectionTopBarTitle ?: "PD Player",
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = if (collectionTopBarTitle != null) {
-                                            MaterialTheme.colorScheme.onBackground
-                                        } else {
-                                            MaterialTheme.colorScheme.primary
+                                    if (collectionTopBarTitle != null) {
+                                        Text(
+                                            text = collectionTopBarTitle,
+                                            style = MaterialTheme.typography.titleLarge,
+                                            color = MaterialTheme.colorScheme.onBackground
+                                        )
+                                    } else {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(30.dp)
+                                                    .clip(RoundedCornerShape(9.dp))
+                                                    .background(
+                                                        Brush.linearGradient(
+                                                            listOf(accents.cyan.accent, accents.violet.accent, accents.coral.accent)
+                                                        )
+                                                    ),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.PlayArrow,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = "PD Player",
+                                                style = MaterialTheme.typography.titleLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onBackground
+                                            )
                                         }
-                                    )
+                                    }
                                 },
                                 actions = {
                                     IconButton(
@@ -425,7 +476,21 @@ fun PdPlayerApp(
                                         },
                                         modifier = Modifier.testTag("topbar_settings_button")
                                     ) {
-                                        Icon(Icons.Default.Settings, contentDescription = "Settings")
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(accents.cyan.container.copy(alpha = 0.75f))
+                                                .border(1.dp, accents.cyan.accent.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Settings,
+                                                contentDescription = "Settings",
+                                                tint = accents.cyan.accent,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
                                     }
                                 },
                                 colors = TopAppBarDefaults.topAppBarColors(
@@ -1027,47 +1092,67 @@ private fun PdBottomNavBar(
     isSelected: (NavTab) -> Boolean,
     onSelect: (NavTab) -> Unit
 ) {
+    val accents = LocalPdAccents.current
     Surface(
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 8.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            tabs.forEach { tab ->
-                val selected = isSelected(tab)
-                val bg = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
-                val fg = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabs.forEach { tab ->
+                    val selected = isSelected(tab)
+                    val pair = when (tab.tag) {
+                        "nav_home" -> accents.cyan
+                        "nav_audio" -> accents.violet
+                        "nav_transfer" -> accents.emerald
+                        "nav_me" -> accents.coral
+                        else -> accents.cyan
+                    }
+                    val bg = if (selected) pair.container else MaterialTheme.colorScheme.surface
+                    val fg = if (selected) pair.accent else MaterialTheme.colorScheme.onSurfaceVariant
 
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                    modifier = Modifier
-                        .weight(1f)
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(bg)
-                        .clickable { onSelect(tab) }
-                        .padding(horizontal = 4.dp, vertical = 6.dp)
-                        .testTag(tab.tag)
-                ) {
-                    Icon(tab.icon, contentDescription = tab.label, tint = fg, modifier = Modifier.size(22.dp))
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = tab.label,
-                        color = fg,
-                        fontSize = 11.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(bg)
+                            .then(
+                                if (selected) {
+                                    Modifier.border(
+                                        width = 1.dp,
+                                        color = pair.accent.copy(alpha = 0.42f),
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                                } else Modifier
+                            )
+                            .clickable { onSelect(tab) }
+                            .padding(horizontal = 4.dp, vertical = 6.dp)
+                            .testTag(tab.tag)
+                    ) {
+                        Icon(tab.icon, contentDescription = tab.label, tint = fg, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = tab.label,
+                            color = fg,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

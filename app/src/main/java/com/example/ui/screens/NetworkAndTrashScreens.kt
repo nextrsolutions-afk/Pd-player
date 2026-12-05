@@ -1,8 +1,11 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,6 +30,7 @@ import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -55,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.db.NetworkStreamHistoryEntity
@@ -64,6 +69,7 @@ import com.example.network.NetworkStreamValidator
 import com.example.network.QrCodeGenerator
 import com.example.network.WifiTransferState
 import com.example.ui.components.FormatUtils
+import com.example.ui.theme.LocalPdAccents
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -79,6 +85,7 @@ fun NetworkStreamScreen(
     onStartWifiServer: (Set<String>?) -> Unit = {},
     onStopWifiServer: () -> Unit = {}
 ) {
+    val accents = LocalPdAccents.current
     var urlText by remember { mutableStateOf("") }
     var titleText by remember { mutableStateOf("") }
     var urlError by remember { mutableStateOf<String?>(null) }
@@ -116,6 +123,7 @@ fun NetworkStreamScreen(
             Text(
                 text = "Transfer & Network",
                 style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
             )
         }
@@ -126,15 +134,29 @@ fun NetworkStreamScreen(
         ) {
             // Stream URL Card
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, accents.sky.accent.copy(alpha = 0.28f), RoundedCornerShape(18.dp)),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Link, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Play Network Media URL", style = MaterialTheme.typography.titleMedium)
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(accents.sky.container),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Link, contentDescription = null, tint = accents.sky.accent)
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Text("Play Network Media URL", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         }
                         Text(
                             "Supports HTTPS, HLS (.m3u8), DASH (.mpd), RTSP, and loopback HTTP (http://localhost). SMB, RTMP, UDP, and RTP require an HTTPS/RTSP bridge.",
@@ -186,7 +208,13 @@ fun NetworkStreamScreen(
 
             // Local Wi-Fi Transfer Server Card
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, accents.emerald.accent.copy(alpha = 0.34f), RoundedCornerShape(18.dp)),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -198,10 +226,19 @@ fun NetworkStreamScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Wifi, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Spacer(Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(accents.emerald.container)
+                                        .border(1.dp, accents.emerald.accent.copy(alpha = 0.35f), RoundedCornerShape(11.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Wifi, contentDescription = null, tint = accents.emerald.accent)
+                                }
+                                Spacer(Modifier.width(10.dp))
                                 Column {
-                                    Text("Local Wi-Fi Media Server", style = MaterialTheme.typography.titleMedium)
+                                    Text("Local Wi-Fi Media Server", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                     Text(
                                         "Token-protected HTTP sharing on LAN • Auto-expires in 15m",
                                         style = MaterialTheme.typography.bodySmall,
@@ -219,6 +256,10 @@ fun NetworkStreamScreen(
                                     showWifiConfirmDialog = true
                                 }
                             },
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = if (wifiState.isRunning) MaterialTheme.colorScheme.errorContainer else accents.emerald.container,
+                                contentColor = if (wifiState.isRunning) MaterialTheme.colorScheme.error else accents.emerald.accent
+                            ),
                             modifier = Modifier.fillMaxWidth().testTag("wifi_server_toggle_btn")
                         ) {
                             Text(if (wifiState.isRunning) "Stop Wi-Fi Server" else "Configure & Start Wi-Fi Transfer")

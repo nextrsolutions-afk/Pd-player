@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -31,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,6 +61,7 @@ import com.example.playback.PlaybackUiState
 import com.example.playback.toApp
 import com.example.playback.toCore
 import com.example.ui.components.rememberVideoImageLoader
+import com.example.ui.theme.LocalPdAccents
 import com.pdplayer.ui.PdAudioPlayerView
 
 @Composable
@@ -112,6 +116,7 @@ fun EqualizerScreen(
     onApplyCustomProfile: (CustomEqProfileEntity) -> Unit,
     onDeleteCustomProfile: (Long) -> Unit
 ) {
+    val accents = LocalPdAccents.current
     var showSaveDialog by remember { mutableStateOf(false) }
 
     Column(
@@ -145,12 +150,18 @@ fun EqualizerScreen(
             val activeAudioTrack = playbackState?.audioTracks?.firstOrNull { it.isSelected }
                 ?: playbackState?.audioTracks?.firstOrNull()
             if (playbackState?.currentItem != null || decoderTelemetry != null) {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, accents.cyan.accent.copy(alpha = 0.28f), RoundedCornerShape(16.dp)),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text("Active Audio Stream", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        Text("Active Audio Stream", style = MaterialTheme.typography.labelLarge, color = accents.cyan.accent)
                         playbackState?.currentItem?.let { current ->
                             Text(
                                 text = current.title,
@@ -179,7 +190,7 @@ fun EqualizerScreen(
                             Text(
                                 text = "Decoder: ${tel.audioDecoderName}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary
+                                color = accents.emerald.accent
                             )
                         }
                     }
@@ -187,7 +198,13 @@ fun EqualizerScreen(
             }
 
             // Device Capability Banner
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, accents.violet.accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp)),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -255,17 +272,25 @@ fun EqualizerScreen(
 
             // Band Sliders
             Text("Graphic Equalizer Bands", style = MaterialTheme.typography.titleMedium)
+            val bandColors = listOf(
+                accents.cyan.accent,
+                accents.sky.accent,
+                accents.emerald.accent,
+                accents.amber.accent,
+                accents.violet.accent
+            )
             val minMb = capabilities.minBandLevelMb.toFloat()
             val maxMb = capabilities.maxBandLevelMb.toFloat()
             val count = minOf(capabilities.numberOfBands, 5)
             for (i in 0 until count) {
+                val bandAccent = bandColors[i % bandColors.size]
                 val freqHz = capabilities.bandCenterFreqsHz.getOrElse(i) { 1000 }
                 val freqLabel = if (freqHz >= 1000) "${freqHz / 1000} kHz" else "$freqHz Hz"
                 val level = config.bandLevelsMb.getOrElse(i) { 0 }
                 Column {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(freqLabel, style = MaterialTheme.typography.labelMedium)
-                        Text("${level / 100.0} dB", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        Text("${level / 100.0} dB", style = MaterialTheme.typography.labelMedium, color = bandAccent)
                     }
                     Slider(
                         value = level.toFloat().coerceIn(minMb, maxMb),
@@ -275,6 +300,10 @@ fun EqualizerScreen(
                             updated[i] = newVal.toInt()
                             onConfigChange(config.copy(equalizerEnabled = true, presetName = "Custom", bandLevelsMb = updated))
                         },
+                        colors = SliderDefaults.colors(
+                            thumbColor = bandAccent,
+                            activeTrackColor = bandAccent
+                        ),
                         valueRange = minMb..maxMb
                     )
                 }

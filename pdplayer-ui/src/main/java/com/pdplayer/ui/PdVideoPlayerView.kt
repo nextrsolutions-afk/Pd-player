@@ -164,6 +164,15 @@ private enum class PlayerOrientationLock(val label: String) {
     PORTRAIT("Portrait")
 }
 
+private object MxPlayerColors {
+    val Cyan = Color(0xFF00E5FF)
+    val Violet = Color(0xFFA78BFA)
+    val Emerald = Color(0xFF34D399)
+    val Amber = Color(0xFFFBBF24)
+    val Coral = Color(0xFFFF5277)
+    val Sky = Color(0xFF38BDF8)
+}
+
 fun Context.findComponentActivity(): ComponentActivity? {
     var ctx = this
     while (ctx is ContextWrapper) {
@@ -947,7 +956,7 @@ fun PdVideoPlayerView(
             MxVerticalLevelHud(
                 icon = Icons.Default.BrightnessHigh,
                 level = brightnessLevel,
-                accentColor = MaterialTheme.colorScheme.secondary,
+                accentColor = MxPlayerColors.Amber,
                 label = "${(brightnessLevel * 100).toInt()}%",
                 modifier = Modifier.testTag("brightness_hud")
             )
@@ -965,7 +974,7 @@ fun PdVideoPlayerView(
             MxVerticalLevelHud(
                 icon = if (volumeLevel <= 0.01f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                 level = volumeLevel,
-                accentColor = MaterialTheme.colorScheme.primary,
+                accentColor = MxPlayerColors.Sky,
                 label = "${(volumeLevel * 100).toInt()}%",
                 modifier = Modifier.testTag("volume_hud")
             )
@@ -982,11 +991,12 @@ fun PdVideoPlayerView(
         ) {
             val isForward = doubleTapSeekIndicator?.first == true
             val sec = doubleTapSeekIndicator?.second ?: 10
+            val seekAccent = if (isForward) MxPlayerColors.Cyan else MxPlayerColors.Amber
             Surface(
-                color = Color.Black.copy(alpha = 0.68f),
+                color = Color.Black.copy(alpha = 0.72f),
                 shape = RoundedCornerShape(28.dp),
                 modifier = Modifier
-                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(28.dp))
+                    .border(1.dp, seekAccent.copy(alpha = 0.55f), RoundedCornerShape(28.dp))
                     .testTag("double_tap_seek_hud")
             ) {
                 Row(
@@ -995,7 +1005,7 @@ fun PdVideoPlayerView(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (!isForward) {
-                        Icon(Icons.Default.FastRewind, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.FastRewind, contentDescription = null, tint = seekAccent, modifier = Modifier.size(20.dp))
                     }
                     Text(
                         text = if (isForward) "+${sec}s" else "-${sec}s",
@@ -1004,7 +1014,7 @@ fun PdVideoPlayerView(
                         fontWeight = FontWeight.Bold
                     )
                     if (isForward) {
-                        Icon(Icons.Default.FastForward, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.FastForward, contentDescription = null, tint = seekAccent, modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -1021,10 +1031,10 @@ fun PdVideoPlayerView(
                 .padding(top = 18.dp)
         ) {
             Surface(
-                color = Color.Black.copy(alpha = 0.8f),
+                color = Color.Black.copy(alpha = 0.82f),
                 shape = CircleShape,
                 modifier = Modifier
-                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f), CircleShape)
+                    .border(1.dp, MxPlayerColors.Violet.copy(alpha = 0.75f), CircleShape)
                     .testTag("long_press_speed_hud")
             ) {
                 Row(
@@ -1032,7 +1042,7 @@ fun PdVideoPlayerView(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(Icons.Default.FastForward, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.FastForward, contentDescription = null, tint = MxPlayerColors.Violet, modifier = Modifier.size(18.dp))
                     Text(hudText ?: "", color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 }
             }
@@ -1191,15 +1201,15 @@ fun PdVideoPlayerView(
                         else -> "AUTO"
                     }
                     val isSw = activeDecoderLabel == "SW"
+                    val decoderColor = if (isSw) MxPlayerColors.Amber else MxPlayerColors.Cyan
                     Surface(
-                        color = if (isSw) MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f)
-                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                        color = decoderColor.copy(alpha = 0.22f),
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier
                             .padding(end = 2.dp)
                             .border(
                                 width = 1.dp,
-                                color = if (isSw) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                                color = decoderColor,
                                 shape = RoundedCornerShape(8.dp)
                             )
                             .clip(RoundedCornerShape(8.dp))
@@ -1218,7 +1228,7 @@ fun PdVideoPlayerView(
                     ) {
                         Text(
                             text = activeDecoderLabel,
-                            color = Color.White,
+                            color = decoderColor,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
@@ -1229,20 +1239,20 @@ fun PdVideoPlayerView(
                         onClick = { bumpInteraction(); showTrackSheet = true },
                         modifier = Modifier.testTag("player_tracks_button")
                     ) {
-                        Icon(Icons.Default.Audiotrack, contentDescription = "Audio & Decoder", tint = Color.White)
+                        Icon(Icons.Default.Audiotrack, contentDescription = "Audio & Decoder", tint = MxPlayerColors.Violet)
                     }
                     IconButton(
                         onClick = { bumpInteraction(); showSubtitleSheet = true },
                         modifier = Modifier.testTag("player_subtitles_button")
                     ) {
-                        Icon(Icons.Default.Subtitles, contentDescription = "Subtitles", tint = Color.White)
+                        Icon(Icons.Default.Subtitles, contentDescription = "Subtitles", tint = MxPlayerColors.Emerald)
                     }
                     if (uiConfig.toolbarShowAudioOnly) {
                         IconButton(
                             onClick = { bumpInteraction(); onToggleAudioOnly() },
                             modifier = Modifier.testTag("player_audio_only_button")
                         ) {
-                            Icon(Icons.Default.Headphones, contentDescription = "Audio-only mode", tint = Color.White)
+                            Icon(Icons.Default.Headphones, contentDescription = "Audio-only mode", tint = MxPlayerColors.Sky)
                         }
                     }
                     if (uiConfig.toolbarShowPip && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1259,7 +1269,7 @@ fun PdVideoPlayerView(
                                 onClick = { bumpInteraction(); onInspectVideo(item) },
                                 modifier = Modifier.testTag("player_info_button")
                             ) {
-                                Icon(Icons.Default.Info, contentDescription = "Video Info", tint = Color.White)
+                                Icon(Icons.Default.Info, contentDescription = "Video Info", tint = Color.White.copy(alpha = 0.9f))
                             }
                         }
                     }
@@ -1288,15 +1298,21 @@ fun PdVideoPlayerView(
                         },
                         modifier = Modifier.testTag("player_rewind_button")
                     ) {
-                        Icon(Icons.Default.Replay10, contentDescription = "Rewind", tint = Color.White, modifier = Modifier.size(34.dp))
+                        Icon(Icons.Default.Replay10, contentDescription = "Rewind", tint = MxPlayerColors.Amber, modifier = Modifier.size(34.dp))
                     }
                     Surface(
                         onClick = { bumpInteraction(); onTogglePlayPause() },
                         shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.56f),
+                        color = Color.Black.copy(alpha = 0.62f),
                         modifier = Modifier
-                            .size(68.dp)
-                            .border(1.5.dp, Color.White.copy(alpha = 0.65f), CircleShape)
+                            .size(70.dp)
+                            .border(
+                                width = 2.dp,
+                                brush = Brush.linearGradient(
+                                    listOf(MxPlayerColors.Cyan, MxPlayerColors.Violet, MxPlayerColors.Coral)
+                                ),
+                                shape = CircleShape
+                            )
                             .testTag("player_play_pause_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -1304,7 +1320,7 @@ fun PdVideoPlayerView(
                                 imageVector = if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                 contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
                                 tint = Color.White,
-                                modifier = Modifier.size(38.dp)
+                                modifier = Modifier.size(40.dp)
                             )
                         }
                     }
@@ -1317,7 +1333,7 @@ fun PdVideoPlayerView(
                         },
                         modifier = Modifier.testTag("player_forward_button")
                     ) {
-                        Icon(Icons.Default.Forward10, contentDescription = "Fast forward", tint = Color.White, modifier = Modifier.size(34.dp))
+                        Icon(Icons.Default.Forward10, contentDescription = "Fast forward", tint = MxPlayerColors.Cyan, modifier = Modifier.size(34.dp))
                     }
                     if (isWidePlayer) {
                         IconButton(
@@ -1434,7 +1450,7 @@ fun PdVideoPlayerView(
                             },
                             modifier = Modifier.testTag("player_lock_button")
                         ) {
-                            Icon(Icons.Default.LockOpen, contentDescription = "Lock controls", tint = Color.White)
+                            Icon(Icons.Default.LockOpen, contentDescription = "Lock controls", tint = MxPlayerColors.Sky)
                         }
                         IconButton(
                             onClick = {
@@ -1445,7 +1461,7 @@ fun PdVideoPlayerView(
                             },
                             modifier = Modifier.testTag("player_kids_lock_button")
                         ) {
-                            Icon(Icons.Default.ChildCare, contentDescription = "Kids Lock", tint = MaterialTheme.colorScheme.secondary)
+                            Icon(Icons.Default.ChildCare, contentDescription = "Kids Lock", tint = MxPlayerColors.Coral)
                         }
 
                         // Scrollable Tool Actions
@@ -1463,6 +1479,7 @@ fun PdVideoPlayerView(
                                 icon = Icons.Default.Speed,
                                 label = "${"%.2f".format(playbackState.playbackSpeed).trimEnd('0').trimEnd('.')}x",
                                 highlighted = speedHighlight,
+                                accentColor = MxPlayerColors.Violet,
                                 onClick = { bumpInteraction(); showSpeedSheet = true },
                                 modifier = Modifier.testTag("player_speed_button")
                             )
@@ -1472,6 +1489,7 @@ fun PdVideoPlayerView(
                                 icon = Icons.Default.AspectRatio,
                                 label = playbackState.aspectRatioMode.label,
                                 highlighted = playbackState.aspectRatioMode != PdAspectRatioMode.FIT,
+                                accentColor = MxPlayerColors.Emerald,
                                 onClick = {
                                     bumpInteraction()
                                     val all = PdAspectRatioMode.entries
@@ -1492,6 +1510,7 @@ fun PdVideoPlayerView(
                                 icon = orientIcon,
                                 label = orientationLock.label,
                                 highlighted = orientationLock != PlayerOrientationLock.AUTO,
+                                accentColor = MxPlayerColors.Amber,
                                 onClick = {
                                     bumpInteraction()
                                     val all = PlayerOrientationLock.entries
@@ -1516,12 +1535,12 @@ fun PdVideoPlayerView(
                                 onClick = { bumpInteraction(); onRotate90() },
                                 modifier = Modifier.testTag("player_rotate_button")
                             ) {
-                                Icon(Icons.AutoMirrored.Filled.RotateRight, contentDescription = "Rotate video 90°", tint = Color.White)
+                                Icon(Icons.AutoMirrored.Filled.RotateRight, contentDescription = "Rotate video 90°", tint = MxPlayerColors.Cyan)
                             }
 
                             if (onOpenEqualizer != null) {
                                 IconButton(onClick = { bumpInteraction(); onOpenEqualizer() }) {
-                                    Icon(Icons.Default.Equalizer, contentDescription = "Equalizer", tint = Color.White)
+                                    Icon(Icons.Default.Equalizer, contentDescription = "Equalizer", tint = MxPlayerColors.Violet)
                                 }
                             }
                             if (uiConfig.toolbarShowScreenshot) {
@@ -1635,11 +1654,11 @@ private fun MxVerticalLevelHud(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = Color.Black.copy(alpha = 0.78f),
+        color = Color.Black.copy(alpha = 0.8f),
         shape = RoundedCornerShape(24.dp),
         modifier = modifier
             .width(54.dp)
-            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
+            .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(24.dp))
     ) {
         Column(
             modifier = Modifier.padding(vertical = 12.dp, horizontal = 10.dp),
@@ -1660,7 +1679,11 @@ private fun MxVerticalLevelHud(
                         .fillMaxWidth()
                         .fillMaxHeight(level.coerceIn(0.04f, 1f))
                         .clip(CircleShape)
-                        .background(accentColor)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(accentColor, accentColor.copy(alpha = 0.55f))
+                            )
+                        )
                 )
             }
             Text(
@@ -1679,12 +1702,13 @@ private fun MxPlayerActionPill(
     icon: ImageVector,
     label: String,
     highlighted: Boolean,
+    accentColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
         color = if (highlighted) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+            accentColor.copy(alpha = 0.24f)
         } else {
             Color.White.copy(alpha = 0.10f)
         },
@@ -1692,7 +1716,7 @@ private fun MxPlayerActionPill(
         modifier = modifier
             .border(
                 width = 1.dp,
-                color = if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.14f),
+                color = if (highlighted) accentColor.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.16f),
                 shape = RoundedCornerShape(10.dp)
             )
             .clip(RoundedCornerShape(10.dp))
@@ -1707,7 +1731,7 @@ private fun MxPlayerActionPill(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (highlighted) MaterialTheme.colorScheme.primary else Color.White,
+                tint = if (highlighted) accentColor else accentColor.copy(alpha = 0.88f),
                 modifier = Modifier.size(16.dp)
             )
             Text(

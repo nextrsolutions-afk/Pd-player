@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
@@ -45,7 +47,9 @@ import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -98,6 +102,8 @@ import com.example.ui.components.MediaListItemRow
 import com.example.ui.components.MediaThumbnail
 import com.example.ui.components.PermissionOrEmptyCard
 import com.example.ui.components.SortAndViewBar
+import com.example.ui.theme.LocalPdAccents
+import com.example.ui.theme.PdAccentPair
 
 @Composable
 fun HomeScreen(
@@ -124,6 +130,7 @@ fun HomeScreen(
     onNavigateTrash: () -> Unit,
     onNavigateFavorites: () -> Unit
 ) {
+    val accents = LocalPdAccents.current
     val allLocalMedia = remember(videos, audios) { videos + audios }
     val unifiedResumeItems = remember(continueWatching, recentHistory) {
         val seen = HashSet<String>()
@@ -148,8 +155,15 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .height(172.dp)
+                    .height(184.dp)
                     .clip(RoundedCornerShape(24.dp))
+                    .border(
+                        width = 1.25.dp,
+                        brush = Brush.linearGradient(
+                            listOf(accents.cyan.accent.copy(alpha = 0.7f), accents.violet.accent.copy(alpha = 0.6f), accents.coral.accent.copy(alpha = 0.6f))
+                        ),
+                        shape = RoundedCornerShape(24.dp)
+                    )
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_hero_cinema_1796376694232),
@@ -162,33 +176,47 @@ fun HomeScreen(
                         .fillMaxSize()
                         .background(
                             Brush.horizontalGradient(
-                                listOf(Color.Black.copy(alpha = 0.82f), Color.Black.copy(alpha = 0.35f))
+                                listOf(
+                                    Color(0xFF070B14).copy(alpha = 0.88f),
+                                    Color(0xFF1A1033).copy(alpha = 0.62f),
+                                    Color.Black.copy(alpha = 0.35f)
+                                )
                             )
                         )
                 )
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(20.dp),
+                        .padding(18.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column {
-                        Text(
-                            text = "PD PLAYER",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(Modifier.height(4.dp))
+                        Surface(
+                            color = accents.cyan.accent.copy(alpha = 0.18f),
+                            shape = CircleShape,
+                            modifier = Modifier.border(1.dp, accents.cyan.accent.copy(alpha = 0.5f), CircleShape)
+                        ) {
+                            Text(
+                                text = "PD PLAYER",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = accents.cyan.accent,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
                         Text(
                             text = "Offline Cinema & Studio Audio",
                             style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
                             color = Color.White
                         )
-                        Text(
-                            text = "${videos.size} Videos • ${audios.size} Tracks • ${folders.size} Folders",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.78f)
-                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            HeroStatChip("${videos.size} Videos", accents.cyan.accent)
+                            HeroStatChip("${audios.size} Tracks", accents.violet.accent)
+                            HeroStatChip("${folders.size} Folders", accents.amber.accent)
+                        }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
@@ -201,6 +229,10 @@ fun HomeScreen(
                         }
                         FilledTonalButton(
                             onClick = onOpenSafFolder,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = accents.violet.container.copy(alpha = 0.9f),
+                                contentColor = accents.violet.accent
+                            ),
                             modifier = Modifier.testTag("home_open_folder_button")
                         ) {
                             Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -212,29 +244,35 @@ fun HomeScreen(
             }
         }
 
-        // Quick Tools Strip (library collections & media tools; Private Vault lives discreetly under Settings)
+        // Quick Tools Strip (multi-color category pills; Private Vault stays discreetly under Privacy Settings)
         item {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 item {
-                    QuickActionPill("Videos", Icons.Default.VideoLibrary, onNavigateVideos, "quick_videos")
+                    QuickActionPill("Videos", Icons.Default.VideoLibrary, accents.cyan, onNavigateVideos, "quick_videos")
                 }
                 item {
-                    QuickActionPill("Folders", Icons.Default.Folder, onNavigateFoldersList, "quick_folders")
+                    QuickActionPill("Folders", Icons.Default.Folder, accents.amber, onNavigateFoldersList, "quick_folders")
                 }
                 item {
-                    QuickActionPill("Playlists", Icons.AutoMirrored.Filled.PlaylistPlay, onNavigatePlaylists, "quick_playlists")
+                    QuickActionPill("Playlists", Icons.AutoMirrored.Filled.PlaylistPlay, accents.emerald, onNavigatePlaylists, "quick_playlists")
                 }
                 item {
-                    QuickActionPill("Favorites", Icons.Default.Favorite, onNavigateFavorites, "quick_favorites")
+                    QuickActionPill("Favorites", Icons.Default.Favorite, accents.coral, onNavigateFavorites, "quick_favorites")
                 }
                 item {
-                    QuickActionPill("Equalizer", Icons.Default.Equalizer, onNavigateEqualizer, "quick_eq")
+                    QuickActionPill("Equalizer", Icons.Default.Equalizer, accents.violet, onNavigateEqualizer, "quick_eq")
                 }
                 item {
-                    QuickActionPill("Trash", Icons.Default.DeleteSweep, onNavigateTrash, "quick_trash")
+                    QuickActionPill(
+                        label = "Trash",
+                        icon = Icons.Default.DeleteSweep,
+                        accentPair = PdAccentPair(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.errorContainer),
+                        onClick = onNavigateTrash,
+                        tag = "quick_trash"
+                    )
                 }
             }
         }
@@ -270,8 +308,11 @@ fun HomeScreen(
                         Card(
                             modifier = Modifier
                                 .width(220.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .border(1.dp, accents.cyan.accent.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
                                 .clickable { onResumeHistory(entry) }
                                 .testTag("home_resume_card"),
+                            shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                         ) {
                             Column {
@@ -329,6 +370,8 @@ fun HomeScreen(
                                 }
                                 LinearProgressIndicator(
                                     progress = { frac },
+                                    color = accents.cyan.accent,
+                                    trackColor = MaterialTheme.colorScheme.outlineVariant,
                                     modifier = Modifier.fillMaxWidth().height(4.dp)
                                 )
                                 Column(modifier = Modifier.padding(10.dp)) {
@@ -368,7 +411,10 @@ fun HomeScreen(
                         Card(
                             modifier = Modifier
                                 .width(172.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
                                 .clickable { onPlayMedia(video, videos) },
+                            shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                         ) {
                             Column {
@@ -412,11 +458,19 @@ fun HomeScreen(
                                 if (found != null) onPlayMedia(found, listOf(found))
                             },
                             label = { Text(fav.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            colors = AssistChipDefaults.assistChipColors(
+                                containerColor = accents.coral.container.copy(alpha = 0.55f),
+                                labelColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            border = AssistChipDefaults.assistChipBorder(
+                                enabled = true,
+                                borderColor = accents.coral.accent.copy(alpha = 0.35f)
+                            ),
                             leadingIcon = {
                                 Icon(
                                     Icons.Default.Favorite,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    tint = accents.coral.accent,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -438,17 +492,28 @@ fun HomeScreen(
                         Card(
                             modifier = Modifier
                                 .width(156.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .border(1.dp, accents.amber.accent.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
                                 .clickable { onNavigateFolder(folder) },
+                            shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
-                                Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                                Spacer(Modifier.height(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(accents.amber.container),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Folder, contentDescription = null, tint = accents.amber.accent, modifier = Modifier.size(20.dp))
+                                }
+                                Spacer(Modifier.height(8.dp))
                                 Text(folder.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
                                     text = "${folder.videoCount}V • ${folder.audioCount}A",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = accents.amber.accent
                                 )
                             }
                         }
@@ -460,26 +525,60 @@ fun HomeScreen(
 }
 
 @Composable
+private fun HeroStatChip(
+    label: String,
+    accent: Color
+) {
+    Surface(
+        color = Color.Black.copy(alpha = 0.45f),
+        shape = CircleShape,
+        modifier = Modifier.border(0.75.dp, accent.copy(alpha = 0.45f), CircleShape)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
+    }
+}
+
+@Composable
 private fun QuickActionPill(
     label: String,
     icon: ImageVector,
+    accentPair: PdAccentPair,
     onClick: () -> Unit,
     tag: String
 ) {
     Surface(
         modifier = Modifier
             .clip(RoundedCornerShape(16.dp))
+            .border(1.dp, accentPair.accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .testTag(tag),
-        color = MaterialTheme.colorScheme.surfaceVariant
+        color = accentPair.container.copy(alpha = 0.72f)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(accentPair.accent.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = accentPair.accent, modifier = Modifier.size(16.dp))
+            }
             Spacer(Modifier.width(8.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }
@@ -694,6 +793,7 @@ fun MusicScreen(
     onAddSelectedToPlaylist: () -> Unit,
     onMoreClick: (MediaItemModel) -> Unit
 ) {
+    val accents = LocalPdAccents.current
     var selectedTab by remember { mutableIntStateOf(0) }
     val tabs = listOf("Tracks", "Artists", "Albums")
 
@@ -711,7 +811,16 @@ fun MusicScreen(
                 modifier = Modifier.weight(1f)
             )
             IconButton(onClick = onOpenEqualizer, modifier = Modifier.testTag("music_eq_button")) {
-                Icon(Icons.Default.Equalizer, contentDescription = "Audio Equalizer", tint = MaterialTheme.colorScheme.primary)
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(accents.violet.container)
+                        .border(1.dp, accents.violet.accent.copy(alpha = 0.4f), RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Equalizer, contentDescription = "Audio Equalizer", tint = accents.violet.accent, modifier = Modifier.size(19.dp))
+                }
             }
         }
 
@@ -728,12 +837,24 @@ fun MusicScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FilledTonalButton(onClick = onShuffleAll) {
+                FilledTonalButton(
+                    onClick = onShuffleAll,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = accents.cyan.container,
+                        contentColor = accents.cyan.accent
+                    )
+                ) {
                     Icon(Icons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Shuffle All")
                 }
-                FilledTonalButton(onClick = onOpenEqualizer) {
+                FilledTonalButton(
+                    onClick = onOpenEqualizer,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = accents.violet.container,
+                        contentColor = accents.violet.accent
+                    )
+                ) {
                     Icon(Icons.Default.Equalizer, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("EQ & Audio FX")
@@ -825,19 +946,32 @@ fun MusicScreen(
                     ) {
                         items(grouped, key = { it.key }) { (artist, tracks) ->
                             Card(
-                                modifier = Modifier.fillMaxWidth().clickable {
-                                    tracks.firstOrNull()?.let { onPlayAudio(it, tracks) }
-                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .border(1.dp, accents.violet.accent.copy(alpha = 0.24f), RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        tracks.firstOrNull()?.let { onPlayAudio(it, tracks) }
+                                    },
+                                shape = RoundedCornerShape(16.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                             ) {
                                 Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(accents.violet.container),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = accents.violet.accent)
+                                    }
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(artist, style = MaterialTheme.typography.titleMedium)
-                                        Text("${tracks.size} tracks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("${tracks.size} tracks", style = MaterialTheme.typography.bodySmall, color = accents.violet.accent)
                                     }
-                                    Icon(Icons.Default.PlayArrow, contentDescription = "Play artist")
+                                    Icon(Icons.Default.PlayArrow, contentDescription = "Play artist", tint = accents.violet.accent)
                                 }
                             }
                         }
