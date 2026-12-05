@@ -116,6 +116,8 @@ class PdPlayerViewModel(
             isVaultUnlocked.collect { unlocked ->
                 if (unlocked) {
                     vaultManager.migrateLegacyVaultFiles()
+                } else {
+                    playbackController.stopAndClearPrivatePlayback()
                 }
             }
         }
@@ -425,12 +427,19 @@ class PdPlayerViewModel(
     fun onBiometricCryptoSuccess(cipher: Cipher?): Boolean =
         vaultManager.verifyBiometricCryptoAndUnlock(cipher)
 
-    fun lockVault() = vaultManager.lockVault()
+    fun lockVault() {
+        playbackController.stopAndClearPrivatePlayback()
+        vaultManager.lockVault()
+    }
+
     fun onAppBackgrounded() = vaultManager.onAppBackgrounded()
     fun suppressNextAppLockOnce() = vaultManager.suppressNextAppLockOnce()
     fun checkAppLockOnForeground() {
         val p = preferences.value.privacy
         vaultManager.checkAppLockOnForeground(p.appLockEnabled, p.hasPinConfigured, p.appLockTimeoutSeconds)
+        if (!vaultManager.isVaultUnlocked.value) {
+            playbackController.stopAndClearPrivatePlayback()
+        }
     }
 
     fun moveToVault(item: MediaItemModel) {

@@ -1,7 +1,9 @@
 package com.example
 
+import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.os.Looper
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import androidx.media3.datasource.DataSpec
 import androidx.room.Room
@@ -21,22 +23,27 @@ import com.example.data.local.vault.VaultKeyInvalidatedException
 import com.example.data.local.vault.VaultKeyProvider
 import com.example.domain.model.MediaItemModel
 import com.example.domain.model.MediaType
+import com.example.playback.PlaybackController
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.util.UUID
 import javax.crypto.AEADBadTagException
+import javax.crypto.Cipher
+import javax.crypto.CipherSpi
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.SecretKeySpec
@@ -374,5 +381,179 @@ class VaultSecurityHardeningTest {
 
         vault.deleteVaultItemPermanently(v2Id)
         db.close()
+    }
+
+    @Test
+    fun `Biometric CryptoObject verification unlocks on valid cipher and resets key on KeyPermanentlyInvalidatedException`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, PdPlayerDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val prefs = PreferencesRepository(context)
+        var resetCalled = false
+        val bioKeyProvider = object : VaultKeyProvider {
+            private val k1 = generateAes256Key()
+            private val k2 = generateAes256Key()
+            private val k3 = generateAes256Key()
+            override fun getOrCreateMasterKey(): SecretKey = k1
+            override fun getOrCreateGcmMasterKey(): SecretKey = k2
+            override fun getOrCreateVaultMasterWrapKey(): SecretKey = k3
+            override fun resetBiometricAuthKey() {
+                resetCalled = true
+            }
+        }
+        val vault = PrivacyVaultManager(context, db.privateMediaDao(), prefs, bioKeyProvider)
+        vault.setupPin("1234", null)
+        vault.lockVault()
+
+        // Null cipher fails closed
+        assertFalse(vault.verifyBiometricCryptoAndUnlock(null))
+        assertFalse(vault.isVaultUnlocked.value)
+
+        // Cipher throwing KeyPermanentlyInvalidatedException triggers resetBiometricAuthKey() and remains locked
+        val invalidCipher = object : Cipher(
+            object : CipherSpi() {
+                override fun engineSetMode(mode: String?) = Unit
+                override fun engineSetPadding(padding: String?) = Unit
+                override fun engineGetBlockSize(): Int = 16
+                override fun engineGetOutputSize(inputLen: Int): Int = 32
+                override fun engineGetIV(): ByteArray = ByteArray(12)
+                override fun engineGetParameters() = null
+                override fun engineInit(opmode: Int, key: java.security.Key?, random: java.security.SecureRandom?) = Unit
+                override fun engineInit(opmode: Int, key: java.security.Key?, params: java.security.spec.AlgorithmParameterSpec?, random: java.security.SecureRandom?) = Unit
+                override fun engineInit(opmode: Int, key: java.security.Key?, params: java.security.AlgorithmParameters?, random: java.security.SecureRandom?) = Unit
+                override fun engineUpdate(input: ByteArray?, inputOffset: Int, inputLen: Int): ByteArray = ByteArray(0)
+                override fun engineUpdate(input: ByteArray?, inputOffset: Int, inputLen: Int, output: ByteArray?, outputOffset: Int): Int = 0
+                override fun engineDoFinal(input: ByteArray?, inputOffset: Int, inputLen: Int): ByteArray {
+                    throw KeyPermanentlyInvalidatedException("Biometric enrollment invalidated")
+                }
+                override fun engineDoFinal(input: ByteArray?, inputOffset: Int, inputLen: Int, output: ByteArray?, outputOffset: Int): Int = 0
+            },
+                null,
+                "AES/GCM/NoPadding"
+            ) {}.apply {
+                init(Cipher.ENCRYPT_MODE, generateAes256Key())
+            }
+            assertFalse(vault.verifyBiometricCryptoAndUnlock(invalidCipher))
+            assertTrue(resetCalled)
+            assertFalse(vault.isVaultUnlocked.value)
+
+        // Valid AES cipher succeeds
+        val bioKey = generateAes256Key()
+        val validCipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.ENCRYPT_MODE, bioKey)
+        }
+        assertTrue(vault.verifyBiometricCryptoAndUnlock(validCipher))
+        assertTrue(vault.isVaultUnlocked.value)
+        assertTrue(vault.isAppUnlocked.value)
+
+        db.close()
+    }
+
+    @Test
+    fun `Truncated V3 vault file rejects DataSource open with IOException`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, PdPlayerDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val prefs = PreferencesRepository(context)
+        val keyProvider = testKeyProvider()
+        val vault = PrivacyVaultManager(context, db.privateMediaDao(), prefs, keyProvider)
+        vault.setupPin("4444", null)
+
+        val payload = ByteArray(1024) { 0x42 }
+        val srcFile = File(context.cacheDir, "trunc_v3_src.mp4").apply { writeBytes(payload) }
+        val item = MediaItemModel(
+            id = 88L,
+            uri = Uri.fromFile(srcFile),
+            title = "trunc_v3_src",
+            displayName = "trunc_v3_src.mp4",
+            mediaType = MediaType.VIDEO,
+            folderName = "Cache",
+            folderPath = srcFile.parent.orEmpty(),
+            absolutePath = srcFile.absolutePath,
+            durationMs = 1000L,
+            sizeBytes = payload.size.toLong(),
+            dateAddedSec = 10L,
+            mimeType = "video/mp4"
+        )
+        val id = vault.moveToVault(item).getOrThrow()
+        val entity = db.privateMediaDao().getPrivateMediaById(id)!!
+        // Truncate ciphertext down to <= 16 bytes (incomplete GCM tag)
+        File(vault.vaultDir, entity.vaultFileName).writeBytes(ByteArray(12) { 0x01 })
+
+        val ds = VaultEncryptedDataSource(vault.vaultDir, db.privateMediaDao(), keyProvider) { true }
+        assertThrows(IOException::class.java) {
+            ds.open(DataSpec(VaultEncryptedDataSource.buildVaultUri(id)))
+        }
+        ds.close()
+
+        vault.deleteVaultItemPermanently(id)
+        srcFile.delete()
+        db.close()
+    }
+
+    @Test
+    fun `PlaybackController stops and clears active private vault item when vault locks`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val container = AppContainer(app)
+        val controller = PlaybackController(app, container)
+
+        val privateItem = MediaItemModel(
+            id = -9L,
+            uri = VaultEncryptedDataSource.buildVaultUri(9L),
+            title = "Hidden Clip",
+            displayName = "hidden.mp4",
+            mediaType = MediaType.VIDEO,
+            folderName = "Private Vault",
+            folderPath = "",
+            absolutePath = null,
+            durationMs = 5000L,
+            sizeBytes = 1024L,
+            dateAddedSec = 1L,
+            isPrivate = true,
+            vaultEntityId = 9L
+        )
+        val player = controller.coreController.ensurePlayer()
+        controller.coreController.playMedia(
+            com.pdplayer.core.PdMediaItem(
+                uri = privateItem.uri,
+                title = privateItem.title,
+                displayName = privateItem.displayName
+            )
+        )
+        repeat(15) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            if (controller.coreController.state.value.currentItem != null) return@repeat
+            Thread.sleep(20)
+        }
+        assertTrue(controller.stopAndClearPrivatePlayback())
+        assertNull(controller.coreController.state.value.currentItem)
+        assertFalse(controller.coreController.state.value.isPlaying)
+        assertEquals(0, player.mediaItemCount)
+
+        // Non-private media is NOT stopped/cleared by stopAndClearPrivatePlayback()
+        val publicItem = privateItem.copy(
+            id = 10L,
+            uri = Uri.parse("file:///sdcard/Movies/public.mp4"),
+            isPrivate = false,
+            vaultEntityId = null
+        )
+        controller.coreController.playMedia(
+            com.pdplayer.core.PdMediaItem(
+                uri = publicItem.uri,
+                title = publicItem.title,
+                displayName = publicItem.displayName
+            )
+        )
+        repeat(10) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            if (controller.coreController.state.value.currentItem != null) return@repeat
+            Thread.sleep(20)
+        }
+        assertFalse(controller.stopAndClearPrivatePlayback())
+        assertEquals(publicItem.uri, controller.coreController.state.value.currentItem?.uri)
+
+        controller.release()
     }
 }

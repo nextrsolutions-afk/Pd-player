@@ -74,6 +74,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -113,12 +115,24 @@ fun HomeScreen(
     onNavigateVideos: () -> Unit,
     onNavigateMusic: () -> Unit,
     onNavigateFolder: (FolderModel) -> Unit,
-    onNavigateVault: () -> Unit,
     onNavigateNetwork: () -> Unit,
     onNavigateEqualizer: () -> Unit,
     onNavigateTrash: () -> Unit,
     onNavigateFavorites: () -> Unit
 ) {
+    val allLocalMedia = remember(videos, audios) { videos + audios }
+    val unifiedResumeItems = remember(continueWatching, recentHistory) {
+        val seen = HashSet<String>()
+        val merged = ArrayList<PlaybackHistoryEntity>(8)
+        for (entry in continueWatching) {
+            if (seen.add(entry.uri)) merged.add(entry)
+        }
+        for (entry in recentHistory) {
+            if (merged.size >= 8) break
+            if (seen.add(entry.uri)) merged.add(entry)
+        }
+        merged
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("home_screen"),
         contentPadding = PaddingValues(bottom = 100.dp),
@@ -182,19 +196,19 @@ fun HomeScreen(
                             Text("Open File")
                         }
                         FilledTonalButton(
-                            onClick = onNavigateVault,
-                            modifier = Modifier.testTag("home_vault_button")
+                            onClick = onOpenSafFolder,
+                            modifier = Modifier.testTag("home_open_folder_button")
                         ) {
-                            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Vault")
+                            Text("Open Folder")
                         }
                     }
                 }
             }
         }
 
-        // Quick Tools Strip
+        // Quick Tools Strip (public media shortcuts only; Private Vault lives discreetly under Settings)
         item {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -210,10 +224,10 @@ fun HomeScreen(
                     QuickActionPill("Equalizer", Icons.Default.Equalizer, onNavigateEqualizer, "quick_eq")
                 }
                 item {
-                    QuickActionPill("LAN & Stream", Icons.Default.Wifi, onNavigateNetwork, "quick_network")
+                    QuickActionPill("Favorites", Icons.Default.Favorite, onNavigateFavorites, "quick_favorites")
                 }
                 item {
-                    QuickActionPill("Private Vault", Icons.Default.Lock, onNavigateVault, "quick_vault")
+                    QuickActionPill("LAN & Stream", Icons.Default.Wifi, onNavigateNetwork, "quick_network")
                 }
                 item {
                     QuickActionPill("Trash", Icons.Default.DeleteSweep, onNavigateTrash, "quick_trash")
@@ -234,46 +248,103 @@ fun HomeScreen(
             }
         }
 
-        // Continue Watching
-        if (continueWatching.isNotEmpty()) {
+        // Unified Context-Aware Continue Watching & Resume Widget
+        if (unifiedResumeItems.isNotEmpty()) {
             item {
-                SectionHeader(title = "Continue Watching", actionLabel = "Videos", onAction = onNavigateVideos)
+                SectionHeader(title = "Continue Watching & Resume", actionLabel = "Videos", onAction = onNavigateVideos)
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(continueWatching, key = { it.uri }) { entry ->
+                    items(unifiedResumeItems, key = { it.uri }) { entry ->
                         val frac = if (entry.durationMs > 0) {
                             (entry.positionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0f, 1f)
                         } else 0f
+                        val matchedMedia = remember(entry.uri, allLocalMedia) {
+                            allLocalMedia.firstOrNull { it.uri.toString() == entry.uri }
+                        }
                         Card(
                             modifier = Modifier
-                                .width(210.dp)
-                                .clickable { onResumeHistory(entry) },
+                                .width(220.dp)
+                                .clickable { onResumeHistory(entry) }
+                                .testTag("home_resume_card"),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                         ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                    Spacer(Modifier.width(6.dp))
+                            Column {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(92.dp)
+                                ) {
+                                    if (matchedMedia != null) {
+                                        MediaThumbnail(
+                                            item = matchedMedia,
+                                            imageLoader = imageLoader,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = if (entry.mediaType == "AUDIO") Icons.Default.MusicNote else Icons.Default.History,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(30.dp)
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        color = Color.Black.copy(alpha = 0.65f),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                Icons.Default.PlayArrow,
+                                                contentDescription = "Resume",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(Modifier.width(2.dp))
+                                            Text(
+                                                text = FormatUtils.formatDuration(entry.positionMs),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                                LinearProgressIndicator(
+                                    progress = { frac },
+                                    modifier = Modifier.fillMaxWidth().height(4.dp)
+                                )
+                                Column(modifier = Modifier.padding(10.dp)) {
                                     Text(
                                         text = entry.title,
                                         style = MaterialTheme.typography.titleSmall,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    val timeSummary = if (entry.durationMs > entry.positionMs && entry.durationMs > 0L) {
+                                        "${FormatUtils.formatDuration(entry.durationMs - entry.positionMs)} left"
+                                    } else {
+                                        "${entry.mediaType} • ${FormatUtils.formatDuration(entry.positionMs)}"
+                                    }
+                                    Text(
+                                        text = timeSummary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = "${FormatUtils.formatDuration(entry.positionMs)} / ${FormatUtils.formatDuration(entry.durationMs)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                LinearProgressIndicator(
-                                    progress = { frac },
-                                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(4.dp))
-                                )
                             }
                         }
                     }
@@ -381,43 +452,6 @@ fun HomeScreen(
                 }
             }
         }
-
-        // Recently Played
-        if (recentHistory.isNotEmpty()) {
-            item {
-                SectionHeader(title = "Recently Played")
-                Column(
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    recentHistory.take(6).forEach { entry ->
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { onResumeHistory(entry) },
-                            color = MaterialTheme.colorScheme.surface
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(entry.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        text = "${entry.mediaType} • ${FormatUtils.formatDuration(entry.positionMs)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -459,7 +493,11 @@ private fun SectionHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(title, style = MaterialTheme.typography.titleLarge)
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.semantics { heading() }
+        )
         if (actionLabel != null && onAction != null) {
             TextButton(onClick = onAction) { Text(actionLabel) }
         }

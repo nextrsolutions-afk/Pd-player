@@ -39,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -215,6 +216,18 @@ fun NetworkStreamScreen(
                         }
 
                         if (wifiState.isRunning && wifiState.serverUrl != null) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("wifi_http_disclosure_banner")
+                            ) {
+                                Text(
+                                    text = "Unencrypted HTTP on LAN: session token authenticates requests, but traffic is not TLS-encrypted. Use only on trusted Wi-Fi.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
                             Text(
                                 text = "Tokenized URL (same Wi-Fi network):\n${wifiState.serverUrl}",
                                 style = MaterialTheme.typography.labelLarge,

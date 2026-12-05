@@ -14,10 +14,15 @@ private val MidnightCinemaScheme = darkColorScheme(
     primary = CyanElectric,
     onPrimary = ObsidianBg,
     primaryContainer = CyanContainer,
-    onPrimaryContainer = CyanElectric,
+    onPrimaryContainer = CyanOnContainer,
     secondary = AmberCinema,
     onSecondary = ObsidianBg,
-    tertiary = CoralAccent,
+    secondaryContainer = AmberContainerDark,
+    onSecondaryContainer = AmberOnContainerDark,
+    tertiary = RoseFavoriteDark,
+    onTertiary = ObsidianBg,
+    tertiaryContainer = RoseContainerDark,
+    onTertiaryContainer = RoseOnContainerDark,
     background = ObsidianBg,
     onBackground = SlateText,
     surface = MidnightSurface,
@@ -25,29 +30,37 @@ private val MidnightCinemaScheme = darkColorScheme(
     surfaceVariant = MidnightSurfaceVariant,
     onSurfaceVariant = SlateMuted,
     outline = OutlineDark,
-    error = CoralAccent
+    outlineVariant = OutlineVariantDark,
+    error = ErrorCoralDark,
+    onError = Color(0xFF2B0606),
+    errorContainer = ErrorContainerDark,
+    onErrorContainer = ErrorOnContainerDark
 )
 
 private val AmoledScheme = MidnightCinemaScheme.copy(
     background = AmoledBg,
     surface = AmoledSurface,
-    surfaceVariant = Color(0xFF141822)
+    surfaceVariant = AmoledSurfaceVariant
 )
 
 private val CrimsonStudioScheme = MidnightCinemaScheme.copy(
     primary = CrimsonPrimary,
-    onPrimary = Color.White,
+    onPrimary = ObsidianBg,
     primaryContainer = CrimsonContainer,
-    onPrimaryContainer = Color(0xFFFFB3C1),
-    secondary = CrimsonSecondary
+    onPrimaryContainer = CrimsonOnContainer,
+    secondary = CrimsonSecondary,
+    tertiary = CrimsonTertiary
 )
 
 private val OceanicTealScheme = MidnightCinemaScheme.copy(
     primary = TealPrimary,
     onPrimary = ObsidianBg,
     primaryContainer = TealContainer,
-    onPrimaryContainer = TealPrimary,
-    secondary = TealSecondary
+    onPrimaryContainer = TealOnContainer,
+    secondary = TealSecondary,
+    secondaryContainer = TealSecondaryContainer,
+    onSecondaryContainer = TealOnSecondaryContainer,
+    tertiary = TealTertiary
 )
 
 private val DaylightScheme = lightColorScheme(
@@ -55,8 +68,14 @@ private val DaylightScheme = lightColorScheme(
     onPrimary = Color.White,
     primaryContainer = Color(0xFFBDE9FA),
     onPrimaryContainer = Color(0xFF001F28),
-    secondary = Color(0xFFD97706),
-    tertiary = CoralAccent,
+    secondary = DaylightSecondary,
+    onSecondary = Color.White,
+    secondaryContainer = DaylightSecondaryContainer,
+    onSecondaryContainer = DaylightOnSecondaryContainer,
+    tertiary = DaylightTertiary,
+    onTertiary = Color.White,
+    tertiaryContainer = DaylightTertiaryContainer,
+    onTertiaryContainer = DaylightOnTertiaryContainer,
     background = DaylightBg,
     onBackground = DaylightText,
     surface = DaylightSurface,
@@ -64,7 +83,11 @@ private val DaylightScheme = lightColorScheme(
     surfaceVariant = DaylightSurfaceVariant,
     onSurfaceVariant = DaylightMuted,
     outline = Color(0xFFCBD5E1),
-    error = Color(0xFFDC2626)
+    outlineVariant = Color(0xFFE2E8F0),
+    error = DaylightError,
+    onError = Color.White,
+    errorContainer = DaylightErrorContainer,
+    onErrorContainer = DaylightOnErrorContainer
 )
 
 val PdShapes = Shapes(

@@ -594,11 +594,13 @@ class WifiTransferServer(
                 li { background: #121621; margin: 10px 0; padding: 14px; border-radius: 12px; display: flex; justify-content: space-between; }
                 a { color: #00E5FF; text-decoration: none; font-weight: 600; word-break: break-all; }
                 span { color: #94A3B8; margin-left: 12px; white-space: nowrap; }
+                .notice { background: #1B2132; border-left: 4px solid #FFB703; padding: 10px 14px; border-radius: 8px; color: #F1F5F9; margin: 12px 0; font-size: 0.9em; }
               </style>
             </head>
             <body>
               <h1>PD Player • Local Wi-Fi Transfer</h1>
               <p>Session token verified. Select any shared media file below to stream or download over your local Wi-Fi.</p>
+              <div class="notice"><strong>Unencrypted HTTP Notice:</strong> The session token authenticates access on your LAN, but media traffic is transmitted over unencrypted HTTP without TLS encryption. Use only on trusted local networks.</div>
               <ul>$rows</ul>
             </body>
             </html>

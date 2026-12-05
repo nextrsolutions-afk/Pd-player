@@ -657,6 +657,35 @@ class PdPlayerController(
         audioEffectController.applyConfig(config)
     }
 
+    fun clearCurrentMedia() {
+        managedPlayer?.let { p ->
+            p.pause()
+            p.stop()
+            p.clearMediaItems()
+        }
+        itemsClearResetState()
+    }
+
+    private fun itemsClearResetState() {
+        _state.update {
+            it.copy(
+                currentItem = null,
+                queue = emptyList(),
+                currentIndex = -1,
+                isPlaying = false,
+                isBuffering = false,
+                positionMs = 0L,
+                durationMs = 0L,
+                activeSubtitleCues = emptyList(),
+                externalSubtitleUri = null,
+                externalSubtitleLabel = null,
+                abRepeatStartMs = null,
+                abRepeatEndMs = null,
+                error = null
+            )
+        }
+    }
+
     fun clearError() {
         _state.update { it.copy(error = null) }
     }

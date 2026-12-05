@@ -374,6 +374,15 @@ class PlaybackController(
         }
     }
 
+    fun stopAndClearPrivatePlayback(): Boolean {
+        val current = _uiState.value.currentItem ?: coreController.state.value.currentItem?.let { resolveAppItem(it) }
+        val isPriv = current?.isPrivate == true || current?.uri?.scheme == "pdvault"
+        if (!isPriv) return false
+        itemsByUri.clear()
+        coreController.clearCurrentMedia()
+        return true
+    }
+
     fun clearError() = coreController.clearError()
 
     fun release() {

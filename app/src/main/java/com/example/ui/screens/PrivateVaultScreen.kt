@@ -116,6 +116,15 @@ fun PrivateVaultScreen(
                         biometricNotice = "Biometrics changed on this device. Unlock using your PIN."
                     }
                 }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    if (errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON &&
+                        errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                        errorCode != BiometricPrompt.ERROR_CANCELED
+                    ) {
+                        biometricNotice = errString.toString()
+                    }
+                }
             }
         )
         val info = BiometricPrompt.PromptInfo.Builder()
@@ -175,7 +184,7 @@ fun PrivateVaultScreen(
                     Text("Encrypted Vault Is Empty", style = MaterialTheme.typography.titleLarge)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Files moved here are encrypted with AES-256-GCM (AndroidKeyStore) inside private app storage and hidden from system MediaStore.",
+                        "Files moved here are encrypted with AES-256-GCM (Android Keystore) inside app-private storage, excluded from system MediaStore and cloud backups. Export items back to your library before uninstalling or clearing app data.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -285,7 +294,7 @@ private fun VaultSetupPinView(onSetupPin: (String, String?) -> Unit) {
         )
         Text("Set Up Private Vault PIN", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Protect hidden media with PBKDF2-hashed PIN & authenticated AES-256-GCM file encryption. Add a recovery phrase to reset a forgotten PIN without exposing private files.",
+            "Protect hidden media with PBKDF2-hashed PIN & authenticated AES-256-GCM file encryption. Vault files use hardware Android Keystore keys and are excluded from backups—uninstalling or wiping app data permanently removes unexported vault files.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

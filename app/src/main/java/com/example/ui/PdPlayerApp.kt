@@ -40,7 +40,6 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -331,6 +330,15 @@ fun PdPlayerApp(
                                 appBiometricNotice = "Biometrics changed on this device. Unlock using your PIN."
                             }
                         }
+
+                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                            if (errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON &&
+                                errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                                errorCode != BiometricPrompt.ERROR_CANCELED
+                            ) {
+                                appBiometricNotice = errString.toString()
+                            }
+                        }
                     }
                 )
                 val info = BiometricPrompt.PromptInfo.Builder()
@@ -393,11 +401,11 @@ fun PdPlayerApp(
                                     )
                                 },
                                 actions = {
-                                    IconButton(onClick = { navController.navigate(PdRoute.NetworkStream) }) {
+                                    IconButton(
+                                        onClick = { navController.navigate(PdRoute.NetworkStream) },
+                                        modifier = Modifier.testTag("topbar_network_button")
+                                    ) {
                                         Icon(Icons.Default.Wifi, contentDescription = "LAN & Network Streams")
-                                    }
-                                    IconButton(onClick = { navController.navigate(PdRoute.PrivateVault) }) {
-                                        Icon(Icons.Default.Lock, contentDescription = "Private Vault")
                                     }
                                 },
                                 colors = TopAppBarDefaults.topAppBarColors(
@@ -488,7 +496,6 @@ fun PdPlayerApp(
                                 onNavigateVideos = { navController.navigate(PdRoute.Videos) },
                                 onNavigateMusic = { navController.navigate(PdRoute.Music) },
                                 onNavigateFolder = { f -> navController.navigate(PdRoute.FolderDetail(f.path, f.name)) },
-                                onNavigateVault = { navController.navigate(PdRoute.PrivateVault) },
                                 onNavigateNetwork = { navController.navigate(PdRoute.NetworkStream) },
                                 onNavigateEqualizer = { navController.navigate(PdRoute.Equalizer) },
                                 onNavigateTrash = { navController.navigate(PdRoute.Trash) },
@@ -977,7 +984,7 @@ private fun PdBottomNavBar(
             tabs.forEach { tab ->
                 val selected = isSelected(tab)
                 val bg = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
-                val fg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                val fg = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,

@@ -6,7 +6,9 @@ import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
@@ -296,6 +298,41 @@ class MediaAndDatabaseRobolectricTest {
         composeRule.onNodeWithTag("nav_settings").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_screen").assertIsDisplayed()
+    }
+
+    @Test
+    fun `Home screen hides public Vault promos and Settings hierarchy routes owner to Private Vault`() {
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home_screen").assertIsDisplayed()
+
+        // Home and TopAppBar expose public actions only — no Vault promo, lock icon, or quick_vault button
+        composeRule.onNodeWithTag("home_open_file_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_open_folder_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("topbar_network_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_vault_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("quick_vault").assertDoesNotExist()
+        composeRule.onNodeWithText("Private Vault").assertDoesNotExist()
+
+        // Navigate to Settings categorized overview
+        composeRule.onNodeWithTag("nav_settings").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_category_playback").assertIsDisplayed()
+
+        // Search filters down to Privacy & Storage, drill down, verify Back button, then open owner Private Vault
+        composeRule.onNodeWithTag("settings_search_input").performTextInput("Vault")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_category_privacy").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_category_privacy").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_vault_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_detail_back_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_category_privacy").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_vault_row").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_screen").assertIsDisplayed()
     }
 
     @Test

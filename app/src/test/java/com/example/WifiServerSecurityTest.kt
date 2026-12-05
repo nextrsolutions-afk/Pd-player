@@ -230,4 +230,54 @@ class WifiServerSecurityTest {
             tmpFile.delete()
         }
     }
+
+    @Test
+    fun `WifiTransferServer includes HTTP notice, handles HEAD and suffix Range 206, and rejects more than 64 headers with 431`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val (tmpFile, item) = makeTempMedia(context, "wifi_suffix_head.mp4", "0123456789".toByteArray(Charsets.UTF_8))
+
+        val server = WifiTransferServer(context)
+        server.start(listOf(item), port = 0)
+        try {
+            val (port, token) = awaitServerStart(server)
+
+            // HTML index discloses unencrypted HTTP explicitly
+            val idxConn = URL("http://127.0.0.1:$port/?token=$token").openConnection() as HttpURLConnection
+            assertEquals(200, idxConn.responseCode)
+            val html = idxConn.inputStream.bufferedReader().readText()
+            assertTrue("HTML index must disclose unencrypted HTTP", html.contains("Unencrypted HTTP Notice"))
+            idxConn.disconnect()
+
+            // Suffix range bytes=-4 -> 206 Partial Content returning "6789"
+            val suffixConn = URL("http://127.0.0.1:$port/media/0?token=$token").openConnection() as HttpURLConnection
+            suffixConn.setRequestProperty("Range", "bytes=-4")
+            assertEquals(206, suffixConn.responseCode)
+            assertEquals("bytes 6-9/10", suffixConn.getHeaderField("Content-Range"))
+            assertEquals("6789", String(suffixConn.inputStream.readBytes(), Charsets.UTF_8))
+            suffixConn.disconnect()
+
+            // HEAD /media/0 -> 200 OK with empty body & full Content-Length
+            val headConn = URL("http://127.0.0.1:$port/media/0?token=$token").openConnection() as HttpURLConnection
+            headConn.requestMethod = "HEAD"
+            assertEquals(200, headConn.responseCode)
+            assertEquals("10", headConn.getHeaderField("Content-Length"))
+            assertEquals(0, headConn.inputStream.readBytes().size)
+            headConn.disconnect()
+
+            // > 64 headers -> 431 Request Header Fields Too Large
+            Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 5000
+                val sb = StringBuilder("GET /?token=$token HTTP/1.1\r\nHost: 127.0.0.1\r\n")
+                repeat(70) { i -> sb.append("X-Header-$i: v\r\n") }
+                sb.append("\r\n")
+                sock.getOutputStream().write(sb.toString().toByteArray(Charsets.UTF_8))
+                sock.getOutputStream().flush()
+                val status = sock.getInputStream().bufferedReader().readLine()
+                assertTrue("Expected 431 for >64 headers, got: $status", status.contains("431"))
+            }
+        } finally {
+            server.stop()
+            tmpFile.delete()
+        }
+    }
 }
