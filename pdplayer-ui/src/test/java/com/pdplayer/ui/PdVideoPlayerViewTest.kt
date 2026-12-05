@@ -1,6 +1,9 @@
 package com.pdplayer.ui
 
+import android.app.Activity
 import android.net.Uri
+import android.view.WindowManager
+import androidx.activity.compose.LocalActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,7 +24,10 @@ import com.pdplayer.core.PdDecoderTelemetry
 import com.pdplayer.core.PdMediaItem
 import com.pdplayer.core.PdMediaType
 import com.pdplayer.core.PdPlaybackState
+import com.pdplayer.core.PdPlaybackUiConfig
 import com.pdplayer.core.PdPlayerError
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -167,5 +173,50 @@ class PdVideoPlayerViewTest {
         composeRule.waitForIdle()
         org.junit.Assert.assertEquals(1, toggles)
         org.junit.Assert.assertEquals(listOf(10_000L, -10_000L), seeks)
+    }
+
+    @Test
+    fun `PdVideoPlayerView holds FLAG_KEEP_SCREEN_ON while playing and clears after paused screenTimeoutOverrideSeconds`() {
+        var hostActivity: Activity? = null
+        var state by mutableStateOf(PdPlaybackState(currentItem = sampleItem(), isPlaying = true))
+        var uiConfig by mutableStateOf(PdPlaybackUiConfig(keepScreenOn = true, screenTimeoutOverrideSeconds = 2))
+
+        composeRule.setContent {
+            hostActivity = LocalActivity.current
+            MaterialTheme {
+                PdVideoPlayerView(
+                    playbackState = state,
+                    player = null,
+                    uiConfig = uiConfig,
+                    onBack = {},
+                    onTogglePlayPause = {},
+                    onSeekTo = {},
+                    onSeekBy = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        assertNotNull(hostActivity)
+        fun hasKeepScreenOn(): Boolean =
+            ((hostActivity?.window?.attributes?.flags ?: 0) and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
+
+        // Active playback keeps screen on
+        assertTrue(hasKeepScreenOn())
+
+        // Paused with Follow System (0) clears immediately
+        uiConfig = PdPlaybackUiConfig(keepScreenOn = true, screenTimeoutOverrideSeconds = 0)
+        state = state.copy(isPlaying = false)
+        composeRule.waitForIdle()
+        assertFalse(hasKeepScreenOn())
+
+        // Paused with 2s override keeps screen on until timeout expires
+        uiConfig = PdPlaybackUiConfig(keepScreenOn = true, screenTimeoutOverrideSeconds = 2)
+        composeRule.waitForIdle()
+        assertTrue(hasKeepScreenOn())
+
+        composeRule.mainClock.advanceTimeBy(2_500L)
+        composeRule.waitForIdle()
+        assertFalse(hasKeepScreenOn())
     }
 }

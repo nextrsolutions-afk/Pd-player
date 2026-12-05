@@ -43,12 +43,19 @@ class PdPlaybackService : MediaSessionService() {
         val renderersFactory = PdRenderersFactory(
             context = this,
             decoderModeProvider = { app.container.activeDecoderMode },
-            customAudioProcessor = app.container.balanceAndBoostAudioProcessor
+            customAudioProcessor = app.container.balanceAndBoostAudioProcessor,
+            preferHardwareOnAuto = { app.container.batterySaverMode }
         )
 
+        val lowMem = app.container.lowMemoryMode
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 50_000, 1_500, 3_000)
-            .setBackBuffer(10_000, true)
+            .setBufferDurationsMs(
+                if (lowMem) 8_000 else 15_000,
+                if (lowMem) 20_000 else 50_000,
+                1_500,
+                3_000
+            )
+            .setBackBuffer(if (lowMem) 5_000 else 10_000, true)
             .build()
 
         val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
@@ -65,12 +72,20 @@ class PdPlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
 
+        exoPlayer.pauseAtEndOfMediaItems =
+            !app.container.autoPlayNext && exoPlayer.repeatMode != Player.REPEAT_MODE_ONE
+
         exoPlayer.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 app.container.audioEffectController.attachToSession(
                     audioSessionId,
                     app.container.latestAudioFxConfig
                 )
+            }
+
+            override fun onRepeatModeChanged(repeatMode: Int) {
+                exoPlayer.pauseAtEndOfMediaItems =
+                    !app.container.autoPlayNext && repeatMode != Player.REPEAT_MODE_ONE
             }
 
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
@@ -141,6 +156,11 @@ class PdPlaybackService : MediaSessionService() {
                     app.container.activeDecoderMode = updatedPrefs.decoderMode
                     initializedDecoder = true
                 }
+                app.container.autoPlayNext = updatedPrefs.autoPlayNext
+                app.container.batterySaverMode = updatedPrefs.batterySaverMode
+                app.container.lowMemoryMode = updatedPrefs.lowMemoryMode
+                exoPlayer.pauseAtEndOfMediaItems =
+                    !updatedPrefs.autoPlayNext && exoPlayer.repeatMode != Player.REPEAT_MODE_ONE
                 app.container.latestAudioFxConfig = updatedPrefs.audioFx
                 app.container.balanceAndBoostAudioProcessor.updateConfig(updatedPrefs.audioFx)
                 app.container.audioEffectController.applyConfig(updatedPrefs.audioFx)

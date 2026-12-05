@@ -125,6 +125,8 @@ data class PdSubtitleStyleConfig(
 data class PdPlaybackUiConfig(
     val autoRotateEnabled: Boolean = true,
     val keepScreenOn: Boolean = true,
+    val screenTimeoutOverrideSeconds: Int = 0,
+    val batterySaverMode: Boolean = false,
     val toolbarShowScreenshot: Boolean = true,
     val toolbarShowFrameStep: Boolean = true,
     val toolbarShowAbRepeat: Boolean = true,
@@ -206,6 +208,8 @@ data class PdPlayerConfig(
     val userAgent: String = "PDPlayerCore/1.0 (Android)",
     val allowCrossProtocolRedirects: Boolean = true,
     val lowMemoryMode: Boolean = false,
+    val autoPlayNext: Boolean = true,
+    val batterySaverMode: Boolean = false,
     val enableExtensionRenderers: Boolean = true,
     val handleAudioFocus: Boolean = true,
     val handleAudioBecomingNoisy: Boolean = true,

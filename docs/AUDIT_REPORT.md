@@ -3,7 +3,7 @@
 ## 1. Scope & Baseline Notes
 
 - **Inspected Root**: `/app/applet` (multi-module Gradle project: `:app`, `:pdplayer-core`, `:pdplayer-ui`, `:pdplayer-sample`).
-- **Verified Upstream State**: Branch `main` on `nextrsolutions-afk/Pd-player`, latest remote commit `c3c9c4cdc6ce1ab12f73ffa42c0a8192b29fe673` (`feat: improve app performance and platform support`), GitHub Actions run `47503969368` (`completed` / `success`). Because `/app/applet` has no `.git` directory or push credentials, all audit upgrades are applied locally on disk.
+- **Verified Upstream State**: Branch `main` on `nextrsolutions-afk/Pd-player`, latest remote commit `95b4e5658fa3db21d9ca4190b66602046ee45e40` (`Update codebase and run full CI verification`), GitHub Actions run `47506552644` (`completed` / `success`). Because `/app/applet` has no `.git` directory or push credentials, all audit upgrades are applied locally on disk.
 - **Source of Truth**: All workspace source files, manifests, XML configurations, Room schema/migrations, Gradle version catalog, and test suites on disk.
 
 ---
@@ -31,6 +31,15 @@
 
 ### 2.4 Manifest, Backup, FileProvider & Platform Stability
 - Preserved `android:allowBackup="false"`, `backup_rules.xml`, `data_extraction_rules.xml`, `file_paths.xml` (`shared_media/`), `network_security_config.xml` (cleartext disabled globally except loopback diagnostics), `FLAG_SECURE`, non-blocking coroutines, and `Build.VERSION_CODES.Q` (`API 29+`) MediaStore guards for `minSdk = 24`.
+
+### 2.5 Playback Preferences Runtime Wiring & Settings Completion
+| Finding | Impact | Resolution |
+| --- | --- | --- |
+| `screenTimeoutOverrideSeconds` persisted in DataStore but had no Settings UI control and `PdVideoPlayerView` kept `FLAG_KEEP_SCREEN_ON` permanently whenever enabled even while paused | Screen stayed awake indefinitely on pause regardless of timeout preference | Added `screenTimeoutOverrideSeconds` to `PdPlaybackUiConfig` (`PdPlayerModels.kt` / `PdCoreMappers.kt`), replaced static `DisposableEffect` flag hold in `PdVideoPlayerView` with a pause-aware `LaunchedEffect` timeout handler (preserving active playback keep-screen-on and clearing immediately on exit), and added **Paused Screen Timeout** chips (`Follow System`, `30s`, `1m`, `2m`, `5m`) under **Settings → Playback & Decoder** |
+| `autoPlayNext` persisted and toggled in Settings but never read by `PdPlayerController`, `PlaybackController`, or `PdPlaybackService` | Queued media always auto-advanced even when disabled | Added `autoPlayNext` to `PdPlayerConfig`, `PdPlayerController.setAutoPlayNext()`, and synchronized `ExoPlayer.pauseAtEndOfMediaItems = !autoPlayNext && repeatMode != Player.REPEAT_MODE_ONE` across both `:pdplayer-core` and `PdPlaybackService` |
+| `lowMemoryMode` existed in `:pdplayer-core` (`DefaultLoadControl`) but was omitted in `PlaybackController` and hardcoded in `PdPlaybackService` | Standard `15s/50s` buffers were always allocated even when Low-Memory Buffer Mode was enabled | Synced `AppContainer.lowMemoryMode` from `PreferencesRepository` in `PdPlayerApplication` and `PdPlayerViewModel`, configured `DefaultLoadControl` dynamically (`8s/20s` / `5s` back-buffer when enabled), and cleared `imageLoader.memoryCache` when activated |
+| `batterySaverMode` persisted and toggled in Settings with zero runtime consumers | No power-saving behavior applied | Added `batterySaverMode` to `PdPlayerConfig` / `PdPlaybackUiConfig`, throttled `PdPlayerController` idle/playing ticker wakeups when enabled (while keeping A-B repeat accurate), and added `preferHardwareOnAuto` to `PdCoreMediaCodecSelector` / `PdRenderersFactory` to prefer hardware decoders on `AUTO` |
+| `longPressSpeedMultiplier` used at runtime (`PdVideoPlayerView`) had no multiplier selector in Settings | Users were locked to the `2.0x` default unless edited programmatically | Added **Long-Press Speed Multiplier** chips (`1.5x`, `2.0x`, `2.5x`, `3.0x`) under **Settings → Gestures & Kids Lock** when long-press speed is enabled |
 
 ---
 

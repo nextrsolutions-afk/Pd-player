@@ -12,9 +12,13 @@ import com.pdplayer.core.PdCoreRenderersFactory
 
 @OptIn(UnstableApi::class)
 class PdMediaCodecSelector(
-    decoderModeProvider: () -> DecoderMode
+    decoderModeProvider: () -> DecoderMode,
+    preferHardwareOnAuto: () -> Boolean = { false }
 ) : MediaCodecSelector {
-    private val coreSelector = PdCoreMediaCodecSelector { decoderModeProvider().toCore() }
+    private val coreSelector = PdCoreMediaCodecSelector(
+        decoderModeProvider = { decoderModeProvider().toCore() },
+        preferHardwareOnAuto = preferHardwareOnAuto
+    )
 
     override fun getDecoderInfos(
         mimeType: String,
@@ -37,10 +41,12 @@ class PdMediaCodecSelector(
 class PdRenderersFactory(
     context: Context,
     decoderModeProvider: () -> DecoderMode,
-    customAudioProcessor: AudioProcessor
+    customAudioProcessor: AudioProcessor,
+    preferHardwareOnAuto: () -> Boolean = { false }
 ) : PdCoreRenderersFactory(
     context = context,
     decoderModeProvider = { decoderModeProvider().toCore() },
     customAudioProcessor = customAudioProcessor,
-    enableExtensionRenderers = true
+    enableExtensionRenderers = true,
+    preferHardwareOnAuto = preferHardwareOnAuto
 )

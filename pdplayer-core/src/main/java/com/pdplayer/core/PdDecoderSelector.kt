@@ -14,7 +14,8 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 
 @OptIn(UnstableApi::class)
 class PdCoreMediaCodecSelector(
-    private val decoderModeProvider: () -> PdDecoderMode
+    private val decoderModeProvider: () -> PdDecoderMode,
+    private val preferHardwareOnAuto: () -> Boolean = { false }
 ) : MediaCodecSelector {
 
     override fun getDecoderInfos(
@@ -28,7 +29,7 @@ class PdCoreMediaCodecSelector(
             requiresTunnelingDecoder
         )
         val mode = decoderModeProvider()
-        if (mode == PdDecoderMode.AUTO || defaultList.isEmpty()) {
+        if (defaultList.isEmpty() || (mode == PdDecoderMode.AUTO && !preferHardwareOnAuto())) {
             return defaultList
         }
         val softwareList = defaultList.filter { isSoftwareCodec(it) }
@@ -37,7 +38,7 @@ class PdCoreMediaCodecSelector(
         return when (mode) {
             PdDecoderMode.HARDWARE -> (hardwareList + softwareList).ifEmpty { defaultList }
             PdDecoderMode.SOFTWARE -> (softwareList + hardwareList).ifEmpty { defaultList }
-            PdDecoderMode.AUTO -> defaultList
+            PdDecoderMode.AUTO -> (hardwareList + softwareList).ifEmpty { defaultList }
         }
     }
 
@@ -81,7 +82,8 @@ open class PdCoreRenderersFactory(
     context: Context,
     private val decoderModeProvider: () -> PdDecoderMode,
     private val customAudioProcessor: AudioProcessor,
-    enableExtensionRenderers: Boolean = true
+    enableExtensionRenderers: Boolean = true,
+    private val preferHardwareOnAuto: () -> Boolean = { false }
 ) : DefaultRenderersFactory(context) {
 
     init {
@@ -89,7 +91,7 @@ open class PdCoreRenderersFactory(
         setExtensionRendererMode(
             if (enableExtensionRenderers) EXTENSION_RENDERER_MODE_ON else EXTENSION_RENDERER_MODE_OFF
         )
-        setMediaCodecSelector(PdCoreMediaCodecSelector(decoderModeProvider))
+        setMediaCodecSelector(PdCoreMediaCodecSelector(decoderModeProvider, preferHardwareOnAuto))
     }
 
     override fun buildAudioSink(

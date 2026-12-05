@@ -1,6 +1,8 @@
 package com.pdplayer.core
 
 import android.content.Context
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -138,13 +140,46 @@ class PdPlayerControllerTest {
 
         val customCfg = PdPlayerConfig(
             lowMemoryMode = true,
+            autoPlayNext = false,
+            batterySaverMode = true,
             httpConnectTimeoutMs = 8_000,
             httpReadTimeoutMs = 12_000,
             backBufferDurationMs = 5_000
         )
         assertTrue(customCfg.lowMemoryMode)
+        assertFalse(customCfg.autoPlayNext)
+        assertTrue(customCfg.batterySaverMode)
         assertEquals(8_000, customCfg.httpConnectTimeoutMs)
         assertEquals(12_000, customCfg.httpReadTimeoutMs)
         assertEquals(5_000, customCfg.backBufferDurationMs)
+
+        val uiCfg = PdPlaybackUiConfig()
+        assertEquals(0, uiCfg.screenTimeoutOverrideSeconds)
+        assertFalse(uiCfg.batterySaverMode)
+    }
+
+    @androidx.annotation.OptIn(UnstableApi::class)
+    @Test
+    fun `PdPlayerController syncs autoPlayNext with ExoPlayer pauseAtEndOfMediaItems and updates batterySaverMode`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val controller = PdPlayerController(
+            context = context,
+            config = PdPlayerConfig(autoPlayNext = false, batterySaverMode = true)
+        )
+        val player = controller.ensurePlayer() as ExoPlayer
+        assertTrue(player.pauseAtEndOfMediaItems)
+
+        // Single-item repeat should still repeat seamlessly even when autoPlayNext is disabled
+        controller.setRepeatMode(PdRepeatMode.ONE)
+        assertFalse(player.pauseAtEndOfMediaItems)
+
+        controller.setRepeatMode(PdRepeatMode.OFF)
+        assertTrue(player.pauseAtEndOfMediaItems)
+
+        controller.setAutoPlayNext(true)
+        assertFalse(player.pauseAtEndOfMediaItems)
+
+        controller.setBatterySaverMode(false)
+        controller.release()
     }
 }

@@ -88,7 +88,7 @@ private enum class SettingsCategory(
         title = "Playback & Decoder",
         icon = Icons.Default.PlayCircle,
         testTag = "settings_category_playback",
-        keywords = "decoder hardware software aspect ratio speed resume auto play rotate screen battery low memory"
+        keywords = "decoder hardware software aspect ratio speed resume auto play rotate screen timeout battery low memory"
     ),
     GESTURES(
         title = "Gestures & Kids Lock",
@@ -576,6 +576,27 @@ private fun SettingsCategoryDetailPane(
                             SettingToggle("Keep Screen On During Playback", preferences.keepScreenOn) {
                                 onUpdatePlayback(null, null, null, null, null, null, it, null, null, null)
                             }
+                            Text(
+                                text = "Paused Screen Timeout",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(
+                                    0 to "Follow System",
+                                    30 to "30s",
+                                    60 to "1m",
+                                    120 to "2m",
+                                    300 to "5m"
+                                ).forEach { (sec, lbl) ->
+                                    FilterChip(
+                                        selected = preferences.screenTimeoutOverrideSeconds == sec,
+                                        enabled = preferences.keepScreenOn,
+                                        onClick = { onUpdatePlayback(null, null, null, null, null, null, null, sec, null, null) },
+                                        label = { Text(lbl) },
+                                        modifier = Modifier.testTag("settings_screen_timeout_chip_$sec")
+                                    )
+                                }
+                            }
                             SettingToggle("Battery-Conscious Mode", preferences.batterySaverMode) {
                                 onUpdatePlayback(null, null, null, null, null, null, null, null, it, null)
                             }
@@ -622,6 +643,18 @@ private fun SettingsCategoryDetailPane(
                             }
                             SettingToggle("Long-Press Fast Speed (${g.longPressSpeedMultiplier}x)", g.longPressSpeedEnabled) {
                                 onUpdateGestures(g.copy(longPressSpeedEnabled = it))
+                            }
+                            if (g.longPressSpeedEnabled) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(1.5f, 2.0f, 2.5f, 3.0f).forEach { mult ->
+                                        FilterChip(
+                                            selected = g.longPressSpeedMultiplier == mult,
+                                            onClick = { onUpdateGestures(g.copy(longPressSpeedMultiplier = mult)) },
+                                            label = { Text("${mult}x") },
+                                            modifier = Modifier.testTag("settings_long_press_speed_chip_${mult}")
+                                        )
+                                    }
+                                }
                             }
                             SettingToggle("Subtitle Vertical Drag", g.subtitleSwipeEnabled) {
                                 onUpdateGestures(g.copy(subtitleSwipeEnabled = it))

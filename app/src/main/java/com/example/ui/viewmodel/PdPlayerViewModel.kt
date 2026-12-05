@@ -610,6 +610,20 @@ class PdPlayerViewModel(
                 batterySaverMode, lowMemoryMode
             )
             decoderMode?.let { container.activeDecoderMode = it }
+            autoPlayNext?.let {
+                container.autoPlayNext = it
+                playbackController.coreController.setAutoPlayNext(it)
+            }
+            batterySaverMode?.let {
+                container.batterySaverMode = it
+                playbackController.coreController.setBatterySaverMode(it)
+            }
+            lowMemoryMode?.let { enabled ->
+                container.lowMemoryMode = enabled
+                if (enabled) {
+                    container.imageLoader.memoryCache?.clear()
+                }
+            }
         }
     }
 

@@ -20,9 +20,13 @@ import com.example.playback.AndroidAudioEffectController
 import com.example.playback.BalanceAndBoostAudioProcessor
 import com.example.playback.PlaybackController
 import com.example.playback.SubtitleEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 data class DecoderTelemetry(
     val videoDecoderName: String = "Standby",
@@ -88,6 +92,15 @@ class AppContainer(application: Application) {
     var latestAudioFxConfig: AudioFxConfig = AudioFxConfig()
 
     @Volatile
+    var autoPlayNext: Boolean = true
+
+    @Volatile
+    var batterySaverMode: Boolean = false
+
+    @Volatile
+    var lowMemoryMode: Boolean = false
+
+    @Volatile
     var activeServicePlayer: ExoPlayer? = null
 
     private val _decoderTelemetry = MutableStateFlow(DecoderTelemetry())
@@ -143,9 +156,23 @@ class PdPlayerApplication : Application() {
     lateinit var container: AppContainer
         private set
 
+    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        applicationScope.launch {
+            container.preferencesRepository.preferencesFlow.collect { prefs ->
+                val wasLowMemory = container.lowMemoryMode
+                container.lowMemoryMode = prefs.lowMemoryMode
+                container.autoPlayNext = prefs.autoPlayNext
+                container.batterySaverMode = prefs.batterySaverMode
+                container.latestAudioFxConfig = prefs.audioFx
+                if (!wasLowMemory && prefs.lowMemoryMode) {
+                    container.imageLoader.memoryCache?.clear()
+                }
+            }
+        }
     }
 
     override fun onTrimMemory(level: Int) {

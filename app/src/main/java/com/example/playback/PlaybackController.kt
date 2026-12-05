@@ -86,7 +86,10 @@ class PlaybackController(
         context = context,
         config = PdPlayerConfig(
             defaultDecoderMode = container.activeDecoderMode.toCore(),
-            userAgent = "PDPlayer/1.0 (Android)"
+            userAgent = "PDPlayer/1.0 (Android)",
+            lowMemoryMode = container.lowMemoryMode,
+            autoPlayNext = container.autoPlayNext,
+            batterySaverMode = container.batterySaverMode
         ),
         externalPlayerProvider = { awaitConnectedMediaController() }
     )
@@ -124,6 +127,14 @@ class PlaybackController(
                 if (event is PdPlayerEvent.PlaybackEnded) {
                     saveCurrentProgress()
                 }
+            }
+        }
+
+        scope.launch {
+            container.preferencesRepository.preferencesFlow.collect { prefs ->
+                coreController.setAutoPlayNext(prefs.autoPlayNext)
+                coreController.setBatterySaverMode(prefs.batterySaverMode)
+                coreController.applyAudioFx(prefs.audioFx.toCore())
             }
         }
     }
@@ -206,10 +217,14 @@ class PlaybackController(
                     effectiveDelay = effectiveDelay,
                     effectiveRotation = effectiveRotation,
                     extSubUri = extSubUri,
-                    subtitleEncoding = prefs.subtitles.encodingCharset
+                    subtitleEncoding = prefs.subtitles.encodingCharset,
+                    autoPlayNext = prefs.autoPlayNext,
+                    batterySaverMode = prefs.batterySaverMode
                 )
             }
 
+            coreController.setAutoPlayNext(prepared.autoPlayNext)
+            coreController.setBatterySaverMode(prepared.batterySaverMode)
             coreController.playMedia(
                 item = item.toCore(),
                 queue = queue.map { it.toCore() },
@@ -235,7 +250,9 @@ class PlaybackController(
         val effectiveDelay: Long,
         val effectiveRotation: Int,
         val extSubUri: Uri?,
-        val subtitleEncoding: String
+        val subtitleEncoding: String,
+        val autoPlayNext: Boolean,
+        val batterySaverMode: Boolean
     )
 
     fun togglePlayPause() = coreController.togglePlayPause()

@@ -250,10 +250,7 @@ fun PdVideoPlayerView(
         }
     }
 
-    DisposableEffect(activity, uiConfig.keepScreenOn, uiConfig.autoRotateEnabled) {
-        if (uiConfig.keepScreenOn) {
-            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
+    DisposableEffect(activity, uiConfig.autoRotateEnabled) {
         if (uiConfig.autoRotateEnabled) {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
         }
@@ -265,6 +262,31 @@ fun PdVideoPlayerView(
                 win.attributes = lp
             }
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    LaunchedEffect(
+        activity,
+        uiConfig.keepScreenOn,
+        uiConfig.screenTimeoutOverrideSeconds,
+        playbackState.isPlaying
+    ) {
+        val win = activity?.window ?: return@LaunchedEffect
+        if (!uiConfig.keepScreenOn) {
+            win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            return@LaunchedEffect
+        }
+        if (playbackState.isPlaying) {
+            win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            val overrideSec = uiConfig.screenTimeoutOverrideSeconds
+            if (overrideSec <= 0) {
+                win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                delay(overrideSec * 1000L)
+                win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
         }
     }
 

@@ -7,7 +7,7 @@ Every finding below is strictly partitioned by actual verification evidence:
 
 ---
 
-## Verified Locally — Unit, Robolectric & Compose UI Tests (52 / 52 Passed)
+## Verified Locally — Unit, Robolectric & Compose UI Tests (56 / 56 Passed)
 
 Executed on Temurin JDK 21 (`compileSdk = 36`, Robolectric `4.16.1` / SDK 36; locally run with GCS Maven mirror `JAVA_TOOL_OPTIONS="-Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2"` due to Maven Central HTTP 429 rate limits inside the container):
 ```bash
@@ -20,22 +20,25 @@ gradle :pdplayer-core:testDebugUnitTest :pdplayer-ui:testDebugUnitTest :app:test
 | `:app` | `VaultSecurityHardeningTest` | 8 | 8 | V3 per-file DEKs + random Keystore wrap IVs, AAD chunk reordering/truncation/`fileUuid` tamper detection, PBKDF2 210k PIN hashes + persistent 5-attempt lockout, mid-stream lock `IOException`, invalidated key error propagation, `.tmp` orphan cleanup, Room `MIGRATION_2_3`, V2→V3 migration, Biometric `CryptoObject` unlock & `KeyPermanentlyInvalidatedException` key reset, truncated V3 file rejection, `PlaybackController.stopAndClearPrivatePlayback()` halting live private `ExoPlayer` while leaving public playback intact |
 | `:app` | `PlaybackAndVaultRobolectricTest` | 6 | 6 | `BalanceAndBoostAudioProcessor` mono/balance/boost, PIN setup/verify/recovery, V3 multi-chunk seek/tamper detection, V1 CTR → V3 GCM migration, app lock suppression, `PlaybackController` frame-step math via unified `PdPlayerController` |
 | `:app` | `WifiServerSecurityTest` | 5 | 5 | Session token auth (`401`/`200`/Bearer), raw TCP & encoded path traversal (`403`), invalid/multi Range (`416`), oversized request line (`414`), oversized & `>64`-header floods (`431`), missing stream (`404`), private vault exclusion (`404`), per-IP rate limiting (`429`), bounded concurrency cap (`503`), 5s TTL auto-expiry, explicit `"Unencrypted HTTP Notice"` in HTML index, `HEAD` & suffix `Range` `206` |
-| `:app` | `MediaAndDatabaseRobolectricTest` | 9 | 9 | Room CRUD & cascade delete, `MIGRATION_1_2`, DataStore settings persistence, duplicate finder/hidden folders/stream validator/QR generation, subtitle converter & `.idx`/binary `.sub` rejection, share position/trash cleanup, Compose 7-tab navigation, discreet Home/TopAppBar (zero Vault promos) + categorized Settings search/drill-down/back navigation to Private Vault, tokenized `WifiTransferServer` HTTP/Range/405 |
+| `:app` | `MediaAndDatabaseRobolectricTest` | 11 | 11 | Room CRUD & cascade delete, `MIGRATION_1_2`, DataStore settings persistence (decoder, gestures, Kids Lock, AudioFx, `autoPlayNext`, `screenTimeoutOverrideSeconds`, `batterySaverMode`, `lowMemoryMode` + core UI config mapping), duplicate finder/hidden folders/stream validator/QR generation, subtitle converter & `.idx`/binary `.sub` rejection, share position/trash cleanup, Compose 7-tab navigation, discreet Home/TopAppBar (zero Vault promos) + categorized Settings search/drill-down/back navigation to Private Vault, Playback timeout chip selection & persistence, tokenized `WifiTransferServer` HTTP/Range/405 |
 | `:app` | `SecurityManifestAndXmlTest` | 3 | 3 | `FLAG_ALLOW_BACKUP == 0`, non-exported `PdPlaybackService` & `FileProvider`, `backup_rules.xml`, `data_extraction_rules.xml`, `file_paths.xml`, `network_security_config.xml`, private-item share block |
 | `:app` | `ViewModelSavedStateTest` | 1 | 1 | `SavedStateHandle` persistence of `pd_search_query` & non-private `pd_last_media_uri` across `PdPlayerViewModel` recreation |
 | `:app` | `SubtitleConverterTest` | 5 | 5 | SRT, ASS, SMI, MPL, MicroDVD parsing and VTT timestamp shifting |
 | `:app` | `ExampleRobolectricTest` | 2 | 2 | Robolectric application context baseline |
 | `:app` | `ExampleUnitTest` | 1 | 1 | JVM unit test baseline |
-| `:pdplayer-core` | `PdPlayerControllerTest` | 5 | 5 | Speed clamping (`0.25f..4.0f`), repeat/shuffle/aspect/rotation/audio-only state, frame-step calculation, sleep timer, `release()` lifecycle guard, `PdCoreMediaCodecSelector` codec classification, `PdSubtitleConverter`, external decoder telemetry updates |
-| `:pdplayer-ui` | `PdVideoPlayerViewTest` | 3 | 3 | Compose `PdVideoPlayerView` rendering title/telemetry/subtitles, Play/Pause click, Lock/Kids Lock badge transitions, error overlay Retry + SW Decoder buttons |
-| **Total** | **12 Suites** | **52** | **52** | **0 failures, 0 errors, 0 skipped** |
+| `:pdplayer-core` | `PdPlayerControllerTest` | 6 | 6 | Speed clamping (`0.25f..4.0f`), repeat/shuffle/aspect/rotation/audio-only state, frame-step calculation, sleep timer, `release()` lifecycle guard, `PdCoreMediaCodecSelector` codec classification, `PdSubtitleConverter`, external decoder telemetry updates, `autoPlayNext` → `ExoPlayer.pauseAtEndOfMediaItems` + `batterySaverMode` & `screenTimeoutOverrideSeconds` defaults |
+| `:pdplayer-ui` | `PdVideoPlayerViewTest` | 4 | 4 | Compose `PdVideoPlayerView` rendering title/telemetry/subtitles, Play/Pause click, Lock/Kids Lock badge transitions, error overlay Retry + SW Decoder buttons, ChromeOS keyboard shortcuts, pause-aware `FLAG_KEEP_SCREEN_ON` timeout enforcement via `screenTimeoutOverrideSeconds` |
+| **Total** | **12 Suites** | **56** | **56** | **0 failures, 0 errors, 0 skipped** |
 
 ---
 
 ## Compiled & Static-Checked Only
 
-- Multi-module Android Lint (`:pdplayer-core:lintDebug`, `:pdplayer-ui:lintDebug`, `:pdplayer-sample:lintDebug`, `:app:lintDebug`) and APK assembly (`:app:assembleDebug`, `:pdplayer-sample:assembleDebug`) target `compileSdk = 36` (`minSdk = 24`, `targetSdk = 36`) on Temurin JDK 21.
-- Remote GitHub state verified at commit `c3c9c4cdc6ce1ab12f73ffa42c0a8192b29fe673` with GitHub Actions Run `47503969368` (`success`). Local audit/upgrade changes on `/app/applet` remain unpushed until exported/pushed from outside this container.
+- Multi-module Android Lint passed with **0 errors** across all 4 modules (`:pdplayer-core:lintDebug`: 0 issues; `:pdplayer-ui:lintDebug`: 1 warning, 1 hint; `:pdplayer-sample:lintDebug`: 3 warnings; `:app:lintDebug`: 88 warnings) targeting `compileSdk = 36` (`minSdk = 24`, `targetSdk = 36`) on Temurin JDK 21.
+- Debug APK builds succeeded cleanly:
+  - `:app:assembleDebug`: `app/build/outputs/apk/debug/app-debug.apk` (`36,115,044` bytes)
+  - `:pdplayer-sample:assembleDebug`: `pdplayer-sample/build/outputs/apk/debug/pdplayer-sample-debug.apk` (`26,574,125` bytes)
+- Remote GitHub state verified at commit `95b4e5658fa3db21d9ca4190b66602046ee45e40` with GitHub Actions Run `47506552644` (`success`). Local audit/upgrade changes on `/app/applet` remain unpushed until exported/pushed from outside this container.
 
 ---
 

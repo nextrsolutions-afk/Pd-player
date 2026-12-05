@@ -66,6 +66,12 @@ class PdPlayerController(
     @Volatile
     var latestAudioFxConfig: PdAudioFxConfig = PdAudioFxConfig()
 
+    @Volatile
+    private var autoPlayNextEnabled: Boolean = config.autoPlayNext
+
+    @Volatile
+    private var batterySaverModeEnabled: Boolean = config.batterySaverMode
+
     private val _state = MutableStateFlow(PdPlaybackState(decoderMode = config.defaultDecoderMode))
     val state: StateFlow<PdPlaybackState> = _state.asStateFlow()
 
@@ -285,7 +291,8 @@ class PdPlayerController(
             context = appContext,
             decoderModeProvider = { activeDecoderMode },
             customAudioProcessor = audioProcessor,
-            enableExtensionRenderers = config.enableExtensionRenderers
+            enableExtensionRenderers = config.enableExtensionRenderers,
+            preferHardwareOnAuto = { batterySaverModeEnabled }
         )
         val backBufferMs = if (config.lowMemoryMode) {
             config.backBufferDurationMs.coerceAtMost(5_000)
@@ -321,6 +328,7 @@ class PdPlayerController(
         }
 
         val exo = builder.build()
+        syncPauseAtEndOfMediaItems(exo)
         exo.addListener(playerListener)
         exo.addAnalyticsListener(analyticsListener)
         managedPlayer = exo
@@ -328,6 +336,22 @@ class PdPlayerController(
         _activePlayerFlow.value = exo
         startPositionTicker()
         return exo
+    }
+
+    fun setAutoPlayNext(enabled: Boolean) {
+        autoPlayNextEnabled = enabled
+        managedPlayer?.let { syncPauseAtEndOfMediaItems(it) }
+    }
+
+    fun setBatterySaverMode(enabled: Boolean) {
+        batterySaverModeEnabled = enabled
+    }
+
+    private fun syncPauseAtEndOfMediaItems(player: Player) {
+        if (player is ExoPlayer) {
+            player.pauseAtEndOfMediaItems =
+                !autoPlayNextEnabled && player.repeatMode != Player.REPEAT_MODE_ONE
+        }
     }
 
     fun playMedia(
@@ -388,6 +412,7 @@ class PdPlayerController(
                         }
                         player.setWakeMode(wake)
                     }
+                    syncPauseAtEndOfMediaItems(player)
                     player.setMediaItems(mediaItems, startIdx, startPositionMs.coerceAtLeast(0L))
                     player.playbackParameters = PlaybackParameters(resolvedSpeed)
                     player.prepare()
@@ -493,6 +518,7 @@ class PdPlayerController(
                 PdRepeatMode.ONE -> Player.REPEAT_MODE_ONE
                 PdRepeatMode.ALL -> Player.REPEAT_MODE_ALL
             }
+            syncPauseAtEndOfMediaItems(p)
         }
     }
 
@@ -734,7 +760,13 @@ class PdPlayerController(
                         p.seekTo(a)
                     }
                 }
-                delay(250L)
+                val tickDelayMs = when {
+                    !batterySaverModeEnabled -> 250L
+                    _state.value.abRepeatStartMs != null && _state.value.abRepeatEndMs != null -> 500L
+                    p?.isPlaying == true -> 1000L
+                    else -> 1500L
+                }
+                delay(tickDelayMs)
             }
         }
     }

@@ -4,11 +4,15 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.hasTestTag
 import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
@@ -31,6 +35,7 @@ import com.example.network.NetworkStreamValidator
 import com.example.network.QrCodeGenerator
 import com.example.network.WifiTransferServer
 import com.example.playback.SubtitleEngine
+import com.example.playback.toCorePlaybackUiConfig
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -173,6 +178,35 @@ class MediaAndDatabaseRobolectricTest {
         assertTrue(loaded.audioFx.equalizerEnabled)
         assertEquals(750, loaded.audioFx.bassBoostStrength)
         assertTrue(loaded.audioFx.monoAudioEnabled)
+    }
+
+    @Test
+    fun `Playback power timeout and low memory preferences persist and map to core UI config`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = PreferencesRepository(context)
+        repo.updatePlaybackSettings(
+            autoPlayNext = false,
+            screenTimeoutOverrideSeconds = 120,
+            batterySaverMode = true,
+            lowMemoryMode = true
+        )
+        val loaded = repo.preferencesFlow.first()
+        assertFalse(loaded.autoPlayNext)
+        assertEquals(120, loaded.screenTimeoutOverrideSeconds)
+        assertTrue(loaded.batterySaverMode)
+        assertTrue(loaded.lowMemoryMode)
+
+        val coreUi = loaded.toCorePlaybackUiConfig()
+        assertEquals(120, coreUi.screenTimeoutOverrideSeconds)
+        assertTrue(coreUi.batterySaverMode)
+
+        // Reset back to defaults so UI tests observe canonical defaults
+        repo.updatePlaybackSettings(
+            autoPlayNext = true,
+            screenTimeoutOverrideSeconds = 0,
+            batterySaverMode = false,
+            lowMemoryMode = false
+        )
     }
 
     @Test
@@ -405,5 +439,34 @@ class MediaAndDatabaseRobolectricTest {
             server.stop()
             tmpFile.delete()
         }
+    }
+
+    @Test
+    fun `Settings Playback category exposes Paused Screen Timeout chips and persists selection`() {
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("nav_settings").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_category_playback").performClick()
+        composeRule.waitForIdle()
+
+        val timeoutChip60 = composeRule.onNodeWithTag("settings_screen_timeout_chip_60")
+        timeoutChip60.performScrollTo()
+        timeoutChip60.assertIsDisplayed()
+        timeoutChip60.performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasTestTag("settings_screen_timeout_chip_60") and isSelected())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        timeoutChip60.assertIsSelected()
+
+        val timeoutChip0 = composeRule.onNodeWithTag("settings_screen_timeout_chip_0")
+        timeoutChip0.performScrollTo()
+        timeoutChip0.performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasTestTag("settings_screen_timeout_chip_0") and isSelected())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        timeoutChip0.assertIsSelected()
     }
 }
