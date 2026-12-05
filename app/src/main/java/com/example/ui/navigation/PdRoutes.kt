@@ -10,6 +10,7 @@ sealed interface PdRoute {
     @Serializable data object Folders : PdRoute
     @Serializable data object Playlists : PdRoute
     @Serializable data object Favorites : PdRoute
+    @Serializable data object Me : PdRoute
     @Serializable data object Settings : PdRoute
     @Serializable data object VideoPlayer : PdRoute
     @Serializable data object AudioPlayer : PdRoute

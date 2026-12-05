@@ -72,6 +72,7 @@ fun NetworkStreamScreen(
     streamHistory: List<NetworkStreamHistoryEntity>,
     wifiState: WifiTransferState,
     sharableMedia: List<MediaItemModel> = emptyList(),
+    showTopBackBar: Boolean = true,
     onBack: () -> Unit,
     onPlayUrl: (String, String) -> Unit,
     onDeleteHistory: (String) -> Unit,
@@ -102,14 +103,22 @@ fun NetworkStreamScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().testTag("network_stream_screen")) {
-        TopAppBar(
-            title = { Text("Local Network & Streaming") },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+        if (showTopBackBar) {
+            TopAppBar(
+                title = { Text("Local Network & Streaming") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
                 }
-            }
-        )
+            )
+        } else {
+            Text(
+                text = "Transfer & Network",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+        }
 
         LazyColumn(
             contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 80.dp),

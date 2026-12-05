@@ -24,20 +24,26 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -77,6 +83,7 @@ import com.example.domain.model.PlayerThemeStyle
 import com.example.domain.model.SubtitleStyleConfig
 import com.example.playback.PdMediaCodecSelector
 import com.example.playback.SubtitleConverter
+import com.example.ui.components.CompactSearchBar
 
 private enum class SettingsCategory(
     val title: String,
@@ -159,7 +166,17 @@ fun SettingsScreen(
     onNavigateEqualizer: () -> Unit,
     onNavigateVault: () -> Unit,
     onNavigateTrash: () -> Unit,
-    onNavigateNetwork: () -> Unit
+    onNavigateNetwork: () -> Unit,
+    headerTitle: String = "Settings",
+    showTopBackButton: Boolean = false,
+    onBackScreen: () -> Unit = {},
+    showMeHubSection: Boolean = false,
+    meSummaryText: String = "",
+    onNavigateVideos: () -> Unit = {},
+    onNavigateFolders: () -> Unit = {},
+    onNavigatePlaylists: () -> Unit = {},
+    onNavigateFavorites: () -> Unit = {},
+    rootTestTag: String = "settings_screen"
 ) {
     var selectedCategoryName by rememberSaveable { mutableStateOf<String?>(null) }
     val selectedCategory = remember(selectedCategoryName) {
@@ -168,7 +185,7 @@ fun SettingsScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showCodecDialog by remember { mutableStateOf(false) }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize().testTag("settings_screen")) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().testTag(rootTestTag)) {
         val isWideLayout = maxWidth >= 680.dp
 
         if (isWideLayout) {
@@ -181,6 +198,15 @@ fun SettingsScreen(
                     selectedCategory = activeCategory,
                     onSelectCategory = { selectedCategoryName = it.name },
                     onNavigateEqualizer = onNavigateEqualizer,
+                    headerTitle = headerTitle,
+                    showTopBackButton = showTopBackButton,
+                    onBackScreen = onBackScreen,
+                    showMeHubSection = showMeHubSection,
+                    meSummaryText = meSummaryText,
+                    onNavigateVideos = onNavigateVideos,
+                    onNavigateFolders = onNavigateFolders,
+                    onNavigatePlaylists = onNavigatePlaylists,
+                    onNavigateFavorites = onNavigateFavorites,
                     modifier = Modifier
                         .width(320.dp)
                         .fillMaxHeight()
@@ -234,6 +260,15 @@ fun SettingsScreen(
                     selectedCategory = null,
                     onSelectCategory = { selectedCategoryName = it.name },
                     onNavigateEqualizer = onNavigateEqualizer,
+                    headerTitle = headerTitle,
+                    showTopBackButton = showTopBackButton,
+                    onBackScreen = onBackScreen,
+                    showMeHubSection = showMeHubSection,
+                    meSummaryText = meSummaryText,
+                    onNavigateVideos = onNavigateVideos,
+                    onNavigateFolders = onNavigateFolders,
+                    onNavigatePlaylists = onNavigatePlaylists,
+                    onNavigateFavorites = onNavigateFavorites,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -257,6 +292,7 @@ fun SettingsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsOverviewList(
     preferences: PlayerPreferences,
@@ -265,6 +301,15 @@ private fun SettingsOverviewList(
     selectedCategory: SettingsCategory?,
     onSelectCategory: (SettingsCategory) -> Unit,
     onNavigateEqualizer: () -> Unit,
+    headerTitle: String = "Settings",
+    showTopBackButton: Boolean = false,
+    onBackScreen: () -> Unit = {},
+    showMeHubSection: Boolean = false,
+    meSummaryText: String = "",
+    onNavigateVideos: () -> Unit = {},
+    onNavigateFolders: () -> Unit = {},
+    onNavigatePlaylists: () -> Unit = {},
+    onNavigateFavorites: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val q = searchQuery.trim().lowercase()
@@ -288,28 +333,86 @@ private fun SettingsOverviewList(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text(
-                text = "Settings",
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.semantics { heading() }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (showTopBackButton) {
+                    IconButton(onClick = onBackScreen, modifier = Modifier.testTag("settings_screen_back_btn")) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
+                Text(
+                    text = headerTitle,
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.semantics { heading() }
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            CompactSearchBar(
+                query = searchQuery,
+                onQueryChange = onSearchChange,
+                placeholder = "Search settings...",
+                testTag = "settings_search_input",
+                modifier = Modifier.fillMaxWidth()
             )
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchChange,
-                placeholder = { Text("Search settings...") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onSearchChange("") }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear search")
+        }
+
+        if (showMeHubSection && q.isEmpty()) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Column {
+                                Text("My Library & Preferences", style = MaterialTheme.typography.titleMedium)
+                                if (meSummaryText.isNotEmpty()) {
+                                    Text(
+                                        text = meSummaryText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            AssistChip(
+                                onClick = onNavigateVideos,
+                                label = { Text("Videos") },
+                                leadingIcon = { Icon(Icons.Default.VideoLibrary, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                modifier = Modifier.testTag("me_videos_chip")
+                            )
+                            AssistChip(
+                                onClick = onNavigateFolders,
+                                label = { Text("Folders") },
+                                leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                modifier = Modifier.testTag("me_folders_chip")
+                            )
+                            AssistChip(
+                                onClick = onNavigatePlaylists,
+                                label = { Text("Playlists") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                modifier = Modifier.testTag("me_playlists_chip")
+                            )
+                            AssistChip(
+                                onClick = onNavigateFavorites,
+                                label = { Text("Favorites") },
+                                leadingIcon = { Icon(Icons.Default.Favorite, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                modifier = Modifier.testTag("me_favorites_chip")
+                            )
                         }
                     }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().testTag("settings_search_input")
-            )
+                }
+            }
         }
 
         if (playerGroup.isNotEmpty() || showEq) {

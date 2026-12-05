@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.pressKey
 import com.pdplayer.core.PdAspectRatioMode
 import com.pdplayer.core.PdDecoderMode
@@ -96,6 +97,19 @@ class PdVideoPlayerViewTest {
         composeRule.onNodeWithText("HW • Fit • 1.25x").assertIsDisplayed()
         composeRule.onNodeWithText("Welcome to PD Player").assertIsDisplayed()
 
+        // Clickable decoder pill in top bar is displayed
+        composeRule.onNodeWithTag("player_decoder_pill").assertIsDisplayed()
+
+        // Remaining-time toggle on right side of seekbar switches 2:00 <-> -1:45
+        composeRule.onNodeWithText("2:00").assertIsDisplayed()
+        composeRule.onNodeWithTag("player_duration_toggle").performClick()
+        composeRule.onNodeWithText("-1:45").assertIsDisplayed()
+
+        // Orientation lock pill cycles Auto -> Landscape -> Portrait
+        composeRule.onNodeWithTag("player_orientation_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("player_orientation_button").performClick()
+        composeRule.onNodeWithText("Landscape").assertIsDisplayed()
+
         composeRule.onNodeWithTag("player_play_pause_button").performClick()
         assertTrue(playPauseClicked)
 
@@ -107,6 +121,47 @@ class PdVideoPlayerViewTest {
         // Kids Lock -> shows kids lock badge
         composeRule.onNodeWithTag("player_kids_lock_button").performClick()
         composeRule.onNodeWithTag("kids_lock_badge").assertIsDisplayed()
+    }
+
+    @Test
+    fun `PdVideoPlayerView decoder pill cycles decoder modes and displays seek and volume HUDs`() {
+        val selectedModes = mutableListOf<PdDecoderMode>()
+        var rotateCount = 0
+
+        composeRule.setContent {
+            MaterialTheme {
+                var mode by remember { mutableStateOf(PdDecoderMode.AUTO) }
+                PdVideoPlayerView(
+                    playbackState = PdPlaybackState(
+                        currentItem = sampleItem(),
+                        decoderMode = mode,
+                        durationMs = 120_000L,
+                        positionMs = 20_000L
+                    ),
+                    player = null,
+                    onBack = {},
+                    onTogglePlayPause = {},
+                    onSeekTo = {},
+                    onSeekBy = {},
+                    onRotate90 = { rotateCount++ },
+                    onSelectDecoder = {
+                        mode = it
+                        selectedModes.add(it)
+                    }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("player_decoder_pill").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("player_decoder_pill").performClick()
+        composeRule.onNodeWithTag("player_rotate_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("player_forward_button").performClick()
+        composeRule.waitForIdle()
+
+        org.junit.Assert.assertEquals(listOf(PdDecoderMode.HARDWARE, PdDecoderMode.SOFTWARE), selectedModes)
+        org.junit.Assert.assertEquals(1, rotateCount)
+        composeRule.onNodeWithTag("double_tap_seek_hud").assertIsDisplayed()
     }
 
     @Test
@@ -142,7 +197,7 @@ class PdVideoPlayerViewTest {
 
     @OptIn(ExperimentalTestApi::class)
     @Test
-    fun `PdVideoPlayerView supports ChromeOS hardware keyboard shortcuts Spacebar and Arrow seek keys`() {
+    fun `PdVideoPlayerView supports ChromeOS hardware keyboard shortcuts Spacebar Arrow seek and Volume HUD`() {
         var toggles = 0
         val seeks = mutableListOf<Long>()
 
@@ -169,10 +224,12 @@ class PdVideoPlayerViewTest {
             pressKey(Key.Spacebar)
             pressKey(Key.DirectionRight)
             pressKey(Key.DirectionLeft)
+            pressKey(Key.DirectionUp)
         }
         composeRule.waitForIdle()
         org.junit.Assert.assertEquals(1, toggles)
         org.junit.Assert.assertEquals(listOf(10_000L, -10_000L), seeks)
+        composeRule.onNodeWithTag("volume_hud").assertIsDisplayed()
     }
 
     @Test

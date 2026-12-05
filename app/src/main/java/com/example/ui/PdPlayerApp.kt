@@ -36,14 +36,12 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.VideoLibrary
-import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -124,12 +122,9 @@ private data class NavTab(
 
 private val MAIN_TABS = listOf(
     NavTab(PdRoute.Home, "Home", Icons.Default.Home, "nav_home"),
-    NavTab(PdRoute.Videos, "Videos", Icons.Default.VideoLibrary, "nav_videos"),
-    NavTab(PdRoute.Music, "Music", Icons.Default.MusicNote, "nav_music"),
-    NavTab(PdRoute.Folders, "Folders", Icons.Default.Folder, "nav_folders"),
-    NavTab(PdRoute.Playlists, "Playlists", Icons.AutoMirrored.Filled.PlaylistPlay, "nav_playlists"),
-    NavTab(PdRoute.Favorites, "Favorites", Icons.Default.Favorite, "nav_favorites"),
-    NavTab(PdRoute.Settings, "Settings", Icons.Default.Settings, "nav_settings")
+    NavTab(PdRoute.Music, "Audio", Icons.Default.MusicNote, "nav_audio"),
+    NavTab(PdRoute.NetworkStream, "Transfer", Icons.Default.SwapHoriz, "nav_transfer"),
+    NavTab(PdRoute.Me, "Me", Icons.Default.Person, "nav_me")
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -274,6 +269,13 @@ fun PdPlayerApp(
     val isFullScreenPlayer = currentDest?.hasRoute<PdRoute.VideoPlayer>() == true ||
         currentDest?.hasRoute<PdRoute.AudioPlayer>() == true
     val isMainTabRoute = MAIN_TABS.any { tab -> currentDest?.hasRoute(tab.route::class) == true }
+    val collectionTopBarTitle = when {
+        currentDest?.hasRoute<PdRoute.Videos>() == true -> "Videos"
+        currentDest?.hasRoute<PdRoute.Folders>() == true -> "Folders"
+        currentDest?.hasRoute<PdRoute.Playlists>() == true -> "Playlists"
+        currentDest?.hasRoute<PdRoute.Favorites>() == true -> "Favorites"
+        else -> null
+    }
     val isOnVaultRoute = currentDest?.hasRoute<PdRoute.PrivateVault>() == true
     val isAppLockActive = prefs.privacy.appLockEnabled && prefs.privacy.hasPinConfigured && !isAppUnlocked
     val shouldSecureWindow = prefs.privacy.lockScreenPrivacyEnabled ||
@@ -391,21 +393,39 @@ fun PdPlayerApp(
                 Scaffold(
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     topBar = {
-                        if (isMainTabRoute && !isInPipMode) {
+                        if ((isMainTabRoute || collectionTopBarTitle != null) && !isInPipMode) {
                             TopAppBar(
+                                navigationIcon = {
+                                    if (collectionTopBarTitle != null) {
+                                        IconButton(
+                                            onClick = { navController.popBackStack() },
+                                            modifier = Modifier.testTag("collection_back_button")
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                                        }
+                                    }
+                                },
                                 title = {
                                     Text(
-                                        text = "PD Player",
+                                        text = collectionTopBarTitle ?: "PD Player",
                                         style = MaterialTheme.typography.titleLarge,
-                                        color = MaterialTheme.colorScheme.primary
+                                        color = if (collectionTopBarTitle != null) {
+                                            MaterialTheme.colorScheme.onBackground
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        }
                                     )
                                 },
                                 actions = {
                                     IconButton(
-                                        onClick = { navController.navigate(PdRoute.NetworkStream) },
-                                        modifier = Modifier.testTag("topbar_network_button")
+                                        onClick = {
+                                            navController.navigate(PdRoute.Settings) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("topbar_settings_button")
                                     ) {
-                                        Icon(Icons.Default.Wifi, contentDescription = "LAN & Network Streams")
+                                        Icon(Icons.Default.Settings, contentDescription = "Settings")
                                     }
                                 },
                                 colors = TopAppBarDefaults.topAppBarColors(
@@ -496,6 +516,8 @@ fun PdPlayerApp(
                                 onNavigateVideos = { navController.navigate(PdRoute.Videos) },
                                 onNavigateMusic = { navController.navigate(PdRoute.Music) },
                                 onNavigateFolder = { f -> navController.navigate(PdRoute.FolderDetail(f.path, f.name)) },
+                                onNavigateFoldersList = { navController.navigate(PdRoute.Folders) },
+                                onNavigatePlaylists = { navController.navigate(PdRoute.Playlists) },
                                 onNavigateNetwork = { navController.navigate(PdRoute.NetworkStream) },
                                 onNavigateEqualizer = { navController.navigate(PdRoute.Equalizer) },
                                 onNavigateTrash = { navController.navigate(PdRoute.Trash) },
@@ -706,6 +728,40 @@ fun PdPlayerApp(
                             )
                         }
 
+                        composable<PdRoute.Me> {
+                            SettingsScreen(
+                                preferences = prefs,
+                                onUpdatePlayback = viewModel::updatePlaybackPrefs,
+                                onUpdateThemeAndToolbar = { theme, hidden, ss, fs, ab, ao, pip ->
+                                    viewModel.updateUiAndLibraryPrefs(
+                                        themeStyle = theme,
+                                        showHiddenFolders = hidden,
+                                        toolbarShowScreenshot = ss,
+                                        toolbarShowFrameStep = fs,
+                                        toolbarShowAbRepeat = ab,
+                                        toolbarShowAudioOnly = ao,
+                                        toolbarShowPip = pip
+                                    )
+                                },
+                                onUpdateGestures = viewModel::updateGestures,
+                                onUpdateSubtitles = viewModel::updateSubtitles,
+                                onUpdatePrivacy = viewModel::updatePrivacyFlags,
+                                onClearHistory = viewModel::clearHistory,
+                                onNavigateEqualizer = { navController.navigate(PdRoute.Equalizer) },
+                                onNavigateVault = { navController.navigate(PdRoute.PrivateVault) },
+                                onNavigateTrash = { navController.navigate(PdRoute.Trash) },
+                                onNavigateNetwork = { navController.navigate(PdRoute.NetworkStream) },
+                                headerTitle = "Me",
+                                showMeHubSection = true,
+                                meSummaryText = "${filteredVideos.size} Videos • ${filteredAudios.size} Audio • ${playlists.size} Playlists • ${favorites.size} Favorites",
+                                onNavigateVideos = { navController.navigate(PdRoute.Videos) },
+                                onNavigateFolders = { navController.navigate(PdRoute.Folders) },
+                                onNavigatePlaylists = { navController.navigate(PdRoute.Playlists) },
+                                onNavigateFavorites = { navController.navigate(PdRoute.Favorites) },
+                                rootTestTag = "me_screen"
+                            )
+                        }
+
                         composable<PdRoute.Settings> {
                             SettingsScreen(
                                 preferences = prefs,
@@ -728,7 +784,9 @@ fun PdPlayerApp(
                                 onNavigateEqualizer = { navController.navigate(PdRoute.Equalizer) },
                                 onNavigateVault = { navController.navigate(PdRoute.PrivateVault) },
                                 onNavigateTrash = { navController.navigate(PdRoute.Trash) },
-                                onNavigateNetwork = { navController.navigate(PdRoute.NetworkStream) }
+                                onNavigateNetwork = { navController.navigate(PdRoute.NetworkStream) },
+                                showTopBackButton = true,
+                                onBackScreen = { navController.popBackStack() }
                             )
                         }
 
@@ -857,6 +915,7 @@ fun PdPlayerApp(
                                 streamHistory = streamHistory,
                                 wifiState = wifiState,
                                 sharableMedia = libState.videos + libState.audios,
+                                showTopBackBar = false,
                                 onBack = { navController.popBackStack() },
                                 onPlayUrl = { url, title ->
                                     viewModel.playNetworkStream(url, title)
@@ -977,8 +1036,8 @@ private fun PdBottomNavBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = 4.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             tabs.forEach { tab ->
@@ -992,18 +1051,18 @@ private fun PdBottomNavBar(
                     modifier = Modifier
                         .weight(1f)
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(bg)
                         .clickable { onSelect(tab) }
-                        .padding(horizontal = 2.dp, vertical = 6.dp)
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
                         .testTag(tab.tag)
                 ) {
-                    Icon(tab.icon, contentDescription = tab.label, tint = fg, modifier = Modifier.size(19.dp))
+                    Icon(tab.icon, contentDescription = tab.label, tint = fg, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = tab.label,
                         color = fg,
-                        fontSize = 9.5.sp,
+                        fontSize = 11.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1,
                         softWrap = false,

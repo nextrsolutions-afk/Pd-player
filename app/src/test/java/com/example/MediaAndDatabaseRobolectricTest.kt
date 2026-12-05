@@ -305,55 +305,92 @@ class MediaAndDatabaseRobolectricTest {
     }
 
     @Test
-    fun `Compose UI navigates across all 7 main sections`() {
+    fun `Compose UI navigates across 4 bottom tabs TopAppBar Settings and collection screens`() {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("home_screen").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("nav_videos").performClick()
+        // Bottom bar contains only the 4 primary tabs (Settings & Videos are not in bottom bar)
+        composeRule.onNodeWithTag("nav_home").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_audio").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_transfer").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_me").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_settings").assertDoesNotExist()
+        composeRule.onNodeWithTag("nav_videos").assertDoesNotExist()
+
+        // Home quick pill opens Videos screen with Grid/List view toggle intact
+        composeRule.onNodeWithTag("quick_videos").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("videos_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("video_search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("layout_toggle_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("collection_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home_screen").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("nav_music").performClick()
+        // Audio & Transfer tabs
+        composeRule.onNodeWithTag("nav_audio").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("music_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("music_search_input").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("nav_folders").performClick()
+        composeRule.onNodeWithTag("nav_transfer").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("network_stream_screen").assertIsDisplayed()
+
+        // Me tab hosts all settings plus quick library collections
+        composeRule.onNodeWithTag("nav_me").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("me_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("me_videos_chip").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("me_folders_chip").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("folders_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("collection_back_button").performClick()
+        composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("nav_playlists").performClick()
+        composeRule.onNodeWithTag("me_playlists_chip").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("playlists_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("collection_back_button").performClick()
+        composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("nav_favorites").performClick()
+        composeRule.onNodeWithTag("me_favorites_chip").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("favorites_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("collection_back_button").performClick()
+        composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("nav_settings").performClick()
+        // TopAppBar Settings icon replaces old Wi-Fi icon and opens dedicated Settings screen
+        composeRule.onNodeWithTag("topbar_settings_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_screen_back_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("me_screen").assertIsDisplayed()
     }
 
     @Test
-    fun `Home screen hides public Vault promos and Settings hierarchy routes owner to Private Vault`() {
+    fun `Home screen hides public Vault promos and Me Settings hierarchy routes owner to Private Vault`() {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("home_screen").assertIsDisplayed()
 
-        // Home and TopAppBar expose public actions only — no Vault promo, lock icon, or quick_vault button
+        // Home and TopAppBar expose public actions only — no Vault promo, lock icon, quick_vault, or old Wi-Fi icon
         composeRule.onNodeWithTag("home_open_file_button").assertIsDisplayed()
         composeRule.onNodeWithTag("home_open_folder_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("topbar_network_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("topbar_settings_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("topbar_network_button").assertDoesNotExist()
         composeRule.onNodeWithTag("home_vault_button").assertDoesNotExist()
         composeRule.onNodeWithTag("quick_vault").assertDoesNotExist()
         composeRule.onNodeWithText("Private Vault").assertDoesNotExist()
 
-        // Navigate to Settings categorized overview
-        composeRule.onNodeWithTag("nav_settings").performClick()
+        // Navigate to Me tab where all settings live
+        composeRule.onNodeWithTag("nav_me").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("me_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_category_playback").assertIsDisplayed()
 
-        // Search filters down to Privacy & Storage, drill down, verify Back button, then open owner Private Vault
+        // Compact search filters down to Privacy & Storage, drill down, verify Back button, then open owner Private Vault
         composeRule.onNodeWithTag("settings_search_input").performTextInput("Vault")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_category_privacy").assertIsDisplayed()
@@ -444,7 +481,7 @@ class MediaAndDatabaseRobolectricTest {
     @Test
     fun `Settings Playback category exposes Paused Screen Timeout chips and persists selection`() {
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("nav_settings").performClick()
+        composeRule.onNodeWithTag("nav_me").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("settings_category_playback").performClick()

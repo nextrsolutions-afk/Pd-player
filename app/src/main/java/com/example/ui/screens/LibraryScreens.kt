@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -90,6 +91,7 @@ import com.example.domain.model.PlayerPreferences
 import com.example.domain.model.SortField
 import com.example.domain.model.SortOrder
 import com.example.domain.model.ViewLayoutMode
+import com.example.ui.components.CompactSearchBar
 import com.example.ui.components.FormatUtils
 import com.example.ui.components.MediaGridCard
 import com.example.ui.components.MediaListItemRow
@@ -115,6 +117,8 @@ fun HomeScreen(
     onNavigateVideos: () -> Unit,
     onNavigateMusic: () -> Unit,
     onNavigateFolder: (FolderModel) -> Unit,
+    onNavigateFoldersList: () -> Unit = {},
+    onNavigatePlaylists: () -> Unit = {},
     onNavigateNetwork: () -> Unit,
     onNavigateEqualizer: () -> Unit,
     onNavigateTrash: () -> Unit,
@@ -208,7 +212,7 @@ fun HomeScreen(
             }
         }
 
-        // Quick Tools Strip (public media shortcuts only; Private Vault lives discreetly under Settings)
+        // Quick Tools Strip (library collections & media tools; Private Vault lives discreetly under Settings)
         item {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -218,16 +222,16 @@ fun HomeScreen(
                     QuickActionPill("Videos", Icons.Default.VideoLibrary, onNavigateVideos, "quick_videos")
                 }
                 item {
-                    QuickActionPill("Music", Icons.Default.MusicNote, onNavigateMusic, "quick_music")
+                    QuickActionPill("Folders", Icons.Default.Folder, onNavigateFoldersList, "quick_folders")
                 }
                 item {
-                    QuickActionPill("Equalizer", Icons.Default.Equalizer, onNavigateEqualizer, "quick_eq")
+                    QuickActionPill("Playlists", Icons.AutoMirrored.Filled.PlaylistPlay, onNavigatePlaylists, "quick_playlists")
                 }
                 item {
                     QuickActionPill("Favorites", Icons.Default.Favorite, onNavigateFavorites, "quick_favorites")
                 }
                 item {
-                    QuickActionPill("LAN & Stream", Icons.Default.Wifi, onNavigateNetwork, "quick_network")
+                    QuickActionPill("Equalizer", Icons.Default.Equalizer, onNavigateEqualizer, "quick_eq")
                 }
                 item {
                     QuickActionPill("Trash", Icons.Default.DeleteSweep, onNavigateTrash, "quick_trash")
@@ -532,27 +536,18 @@ fun VideosScreen(
     var showDuplicatesDialog by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize().testTag("videos_screen")) {
-        // Search & Action Header
+        // Compact Search & Action Header
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchChange,
-                placeholder = { Text("Search videos...") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onSearchChange("") }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear search")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.weight(1f).testTag("video_search_input")
+            CompactSearchBar(
+                query = searchQuery,
+                onQueryChange = onSearchChange,
+                placeholder = "Search videos...",
+                testTag = "video_search_input",
+                modifier = Modifier.weight(1f)
             )
             IconButton(onClick = onRefresh, modifier = Modifier.testTag("refresh_videos_button")) {
                 Icon(Icons.Default.Refresh, contentDescription = "Refresh media library")
@@ -704,25 +699,16 @@ fun MusicScreen(
 
     Column(modifier = Modifier.fillMaxSize().testTag("music_screen")) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchChange,
-                placeholder = { Text("Search music, artists, albums...") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onSearchChange("") }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear search")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.weight(1f).testTag("music_search_input")
+            CompactSearchBar(
+                query = searchQuery,
+                onQueryChange = onSearchChange,
+                placeholder = "Search audio, artists, albums...",
+                testTag = "music_search_input",
+                modifier = Modifier.weight(1f)
             )
             IconButton(onClick = onOpenEqualizer, modifier = Modifier.testTag("music_eq_button")) {
                 Icon(Icons.Default.Equalizer, contentDescription = "Audio Equalizer", tint = MaterialTheme.colorScheme.primary)
