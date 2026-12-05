@@ -6,11 +6,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import com.pdplayer.core.PdAspectRatioMode
 import com.pdplayer.core.PdDecoderMode
 import com.pdplayer.core.PdDecoderTelemetry
@@ -128,5 +132,40 @@ class PdVideoPlayerViewTest {
         composeRule.onNodeWithText("Try SW Decoder").performClick()
         assertTrue(retryClicked)
         assertTrue(swSelected)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `PdVideoPlayerView supports ChromeOS hardware keyboard shortcuts Spacebar and Arrow seek keys`() {
+        var toggles = 0
+        val seeks = mutableListOf<Long>()
+
+        composeRule.setContent {
+            MaterialTheme {
+                PdVideoPlayerView(
+                    playbackState = PdPlaybackState(
+                        currentItem = sampleItem(),
+                        durationMs = 120_000L,
+                        positionMs = 30_000L
+                    ),
+                    player = null,
+                    onBack = {},
+                    onTogglePlayPause = { toggles++ },
+                    onSeekTo = {},
+                    onSeekBy = { seeks.add(it) }
+                )
+            }
+        }
+
+        val playerNode = composeRule.onNodeWithTag("video_player_screen")
+        playerNode.assertIsDisplayed()
+        playerNode.performKeyInput {
+            pressKey(Key.Spacebar)
+            pressKey(Key.DirectionRight)
+            pressKey(Key.DirectionLeft)
+        }
+        composeRule.waitForIdle()
+        org.junit.Assert.assertEquals(1, toggles)
+        org.junit.Assert.assertEquals(listOf(10_000L, -10_000L), seeks)
     }
 }

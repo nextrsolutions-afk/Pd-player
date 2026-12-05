@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -81,11 +84,13 @@ fun FoldersScreen(
         if (folders.isEmpty()) {
             BoxEmptyMessage("No folders discovered yet. Use Browse SAF to pick any directory.")
         } else {
-            LazyColumn(
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 300.dp),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 100.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(folders, key = { it.path }) { folder ->
+                gridItems(folders, key = { it.path }) { folder ->
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -185,11 +190,13 @@ fun PlaylistsScreen(
         if (playlists.isEmpty()) {
             BoxEmptyMessage("No playlists yet. Tap New to organize your videos and music.")
         } else {
-            LazyColumn(
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 300.dp),
                 contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 100.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(playlists, key = { it.id }) { pl ->
+                gridItems(playlists, key = { it.id }) { pl ->
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -350,11 +357,13 @@ fun FavoritesScreen(
         if (favorites.isEmpty()) {
             BoxEmptyMessage("No favorites yet. Tap the heart icon in any media menu to star your top picks.")
         } else {
-            LazyColumn(
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 300.dp),
                 contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 100.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(favorites, key = { it.uri }) { fav ->
+                gridItems(favorites, key = { it.uri }) { fav ->
                     Card(
                         modifier = Modifier.fillMaxWidth().clickable { onPlayFavorite(fav) },
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)

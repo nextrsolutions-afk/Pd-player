@@ -14,6 +14,13 @@ class BalanceAndBoostAudioProcessor(
     private val core: PdBalanceAndBoostAudioProcessor = PdBalanceAndBoostAudioProcessor()
 ) : AudioProcessor by core {
     fun updateConfig(newConfig: AudioFxConfig) = core.updateConfig(newConfig.toCore())
+
+    override fun flush(streamMetadata: AudioProcessor.StreamMetadata) {
+        core.flush(streamMetadata)
+    }
+
+    override fun getDurationAfterProcessorApplied(durationUs: Long): Long =
+        core.getDurationAfterProcessorApplied(durationUs)
 }
 
 typealias AudioEffectCapabilities = PdAudioEffectCapabilities

@@ -128,4 +128,23 @@ class PdPlayerControllerTest {
 
         controller.release()
     }
+
+    @Test
+    fun `PdPlayerConfig exposes sane HTTP timeouts and back-buffer defaults and accepts custom overrides`() {
+        val defaultCfg = PdPlayerConfig()
+        assertEquals(15_000, defaultCfg.httpConnectTimeoutMs)
+        assertEquals(15_000, defaultCfg.httpReadTimeoutMs)
+        assertEquals(10_000, defaultCfg.backBufferDurationMs)
+
+        val customCfg = PdPlayerConfig(
+            lowMemoryMode = true,
+            httpConnectTimeoutMs = 8_000,
+            httpReadTimeoutMs = 12_000,
+            backBufferDurationMs = 5_000
+        )
+        assertTrue(customCfg.lowMemoryMode)
+        assertEquals(8_000, customCfg.httpConnectTimeoutMs)
+        assertEquals(12_000, customCfg.httpReadTimeoutMs)
+        assertEquals(5_000, customCfg.backBufferDurationMs)
+    }
 }

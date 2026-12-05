@@ -276,6 +276,8 @@ class PdPlayerController(
         val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(config.userAgent)
             .setAllowCrossProtocolRedirects(config.allowCrossProtocolRedirects)
+            .setConnectTimeoutMs(config.httpConnectTimeoutMs)
+            .setReadTimeoutMs(config.httpReadTimeoutMs)
         val defaultFactory = DefaultDataSource.Factory(appContext, httpFactory)
         val dsFactory: DataSource.Factory = config.customDataSourceFactory ?: defaultFactory
 
@@ -285,6 +287,11 @@ class PdPlayerController(
             customAudioProcessor = audioProcessor,
             enableExtensionRenderers = config.enableExtensionRenderers
         )
+        val backBufferMs = if (config.lowMemoryMode) {
+            config.backBufferDurationMs.coerceAtMost(5_000)
+        } else {
+            config.backBufferDurationMs
+        }
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 if (config.lowMemoryMode) 8_000 else 15_000,
@@ -292,6 +299,7 @@ class PdPlayerController(
                 1_500,
                 3_000
             )
+            .setBackBuffer(backBufferMs, true)
             .build()
 
         val builder = ExoPlayer.Builder(appContext, renderersFactory)
@@ -372,6 +380,14 @@ class PdPlayerController(
 
             runCatching { ensurePlayerOrExternal() }
                 .onSuccess { player ->
+                    if (ownsPlayerInstance && player is ExoPlayer) {
+                        val wake = when {
+                            item.isNetworkStream -> C.WAKE_MODE_NETWORK
+                            config.wakeModeLocal -> C.WAKE_MODE_LOCAL
+                            else -> C.WAKE_MODE_NONE
+                        }
+                        player.setWakeMode(wake)
+                    }
                     player.setMediaItems(mediaItems, startIdx, startPositionMs.coerceAtLeast(0L))
                     player.playbackParameters = PlaybackParameters(resolvedSpeed)
                     player.prepare()

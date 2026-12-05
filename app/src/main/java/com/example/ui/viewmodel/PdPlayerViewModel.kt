@@ -27,6 +27,7 @@ import com.example.domain.model.SubtitleStyleConfig
 import com.example.domain.model.ViewLayoutMode
 import com.example.network.NetworkStreamValidator
 import com.example.playback.VideoFrameAndAudioTools
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,9 +35,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.crypto.Cipher
 
 data class LibraryUiState(
@@ -103,7 +106,9 @@ class PdPlayerViewModel(
         viewModelScope.launch {
             preferences.collect { p ->
                 val state = _libraryState.value
-                val folders = repo.buildFolders(state.videos, state.audios, p.showHiddenFolders)
+                val folders = withContext(Dispatchers.Default) {
+                    repo.buildFolders(state.videos, state.audios, p.showHiddenFolders)
+                }
                 _libraryState.update { it.copy(folders = folders) }
             }
         }
@@ -119,12 +124,14 @@ class PdPlayerViewModel(
     val filteredVideos: StateFlow<List<MediaItemModel>> = combine(_libraryState, preferences) { lib, prefs ->
         val base = lib.videos + lib.safItems.filter { it.mediaType == MediaType.VIDEO }
         filterAndSort(base, lib.searchQuery, prefs.sortField, prefs.sortOrder)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val filteredAudios: StateFlow<List<MediaItemModel>> = combine(_libraryState, preferences) { lib, prefs ->
         val base = lib.audios + lib.safItems.filter { it.mediaType == MediaType.AUDIO }
         filterAndSort(base, lib.searchQuery, prefs.sortField, prefs.sortOrder)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun setHasMediaPermission(granted: Boolean) {
         val changed = _libraryState.value.hasMediaPermission != granted
@@ -143,8 +150,9 @@ class PdPlayerViewModel(
             val videos = videosDeferred.await()
             val audios = audiosDeferred.await()
             val showHidden = preferences.value.showHiddenFolders
-            val folders = repo.buildFolders(videos, audios, showHidden)
-            val duplicates = repo.findDuplicateGroups(videos + audios)
+            val (folders, duplicates) = withContext(Dispatchers.Default) {
+                repo.buildFolders(videos, audios, showHidden) to repo.findDuplicateGroups(videos + audios)
+            }
             _libraryState.update {
                 it.copy(
                     isScanning = false,
@@ -165,11 +173,18 @@ class PdPlayerViewModel(
     fun openSafFolder(treeUri: Uri) {
         viewModelScope.launch {
             val items = repo.scanDocumentTree(treeUri)
+            val snapshot = _libraryState.value
+            val showHidden = preferences.value.showHiddenFolders
+            val (merged, folders) = withContext(Dispatchers.Default) {
+                val m = (snapshot.safItems + items).distinctBy { it.uri.toString() }
+                val f = repo.buildFolders(
+                    snapshot.videos + m.filter { it.mediaType == MediaType.VIDEO },
+                    snapshot.audios + m.filter { it.mediaType == MediaType.AUDIO },
+                    showHidden
+                )
+                m to f
+            }
             _libraryState.update { state ->
-                val merged = (state.safItems + items).distinctBy { it.uri.toString() }
-                val folders = repo.buildFolders(state.videos + merged.filter { it.mediaType == MediaType.VIDEO },
-                    state.audios + merged.filter { it.mediaType == MediaType.AUDIO },
-                    preferences.value.showHiddenFolders)
                 state.copy(
                     safItems = merged,
                     folders = folders,

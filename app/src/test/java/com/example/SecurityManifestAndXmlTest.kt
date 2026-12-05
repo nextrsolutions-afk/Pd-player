@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.content.pm.FeatureInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.room.Room
@@ -69,6 +70,11 @@ class SecurityManifestAndXmlTest {
         assertTrue("FileProvider must be registered", fileProvider != null)
         assertFalse("FileProvider must not be exported", fileProvider!!.exported)
         assertTrue(fileProvider.grantUriPermissions)
+
+        val featInfo = pm.getPackageInfo(context.packageName, PackageManager.GET_CONFIGURATIONS)
+        val touchscreenFeature = featInfo.reqFeatures?.firstOrNull { it.name == PackageManager.FEATURE_TOUCHSCREEN }
+        assertTrue("Manifest should explicitly declare optional touchscreen for ChromeOS", touchscreenFeature != null)
+        assertEquals(0, touchscreenFeature!!.flags and FeatureInfo.FLAG_REQUIRED)
     }
 
     @Test

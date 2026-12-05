@@ -59,7 +59,7 @@ class PlaybackAndVaultRobolectricTest {
     fun `BalanceAndBoostAudioProcessor applies mono balance and distortion-protected boost`() {
         val processor = BalanceAndBoostAudioProcessor()
         processor.configure(AudioFormat(48000, 2, C.ENCODING_PCM_16BIT))
-        processor.flush()
+        processor.flush(androidx.media3.common.audio.AudioProcessor.StreamMetadata.DEFAULT)
 
         processor.updateConfig(
             AudioFxConfig(

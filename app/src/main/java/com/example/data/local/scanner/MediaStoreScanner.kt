@@ -286,13 +286,16 @@ class MediaStoreScanner(private val context: Context) {
 
         runCatching {
             val mmr = MediaMetadataRetriever()
-            mmr.setDataSource(context, uri)
-            durationMs = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-            width = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
-            height = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-            artist = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-            album = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
-            mmr.release()
+            try {
+                mmr.setDataSource(context, uri)
+                durationMs = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                width = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                height = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                artist = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                album = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+            } finally {
+                runCatching { mmr.release() }
+            }
         }
 
         MediaItemModel(
@@ -334,44 +337,47 @@ class MediaStoreScanner(private val context: Context) {
         if (!item.isPrivate && !item.isNetworkStream) {
             runCatching {
                 val extractor = MediaExtractor()
-                extractor.setDataSource(context, item.uri, null)
-                for (i in 0 until extractor.trackCount) {
-                    val format = extractor.getTrackFormat(i)
-                    val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
-                    if (mime.startsWith("video/") && videoCodec == "Unknown") {
-                        videoCodec = mime
-                        if (format.containsKey(MediaFormat.KEY_WIDTH)) width = format.getInteger(MediaFormat.KEY_WIDTH)
-                        if (format.containsKey(MediaFormat.KEY_HEIGHT)) height = format.getInteger(MediaFormat.KEY_HEIGHT)
-                        if (format.containsKey(MediaFormat.KEY_FRAME_RATE)) {
-                            fps = "${format.getInteger(MediaFormat.KEY_FRAME_RATE)} fps"
-                        }
-                        if (format.containsKey(MediaFormat.KEY_BIT_RATE)) {
-                            videoBitrate = "${format.getInteger(MediaFormat.KEY_BIT_RATE) / 1000} kbps"
-                        }
-                        if (durationMs == 0L && format.containsKey(MediaFormat.KEY_DURATION)) {
-                            durationMs = format.getLong(MediaFormat.KEY_DURATION) / 1000L
-                        }
-                    } else if (mime.startsWith("audio/") && audioCodec == "Unknown") {
-                        audioCodec = mime
-                        if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                            val ch = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                            channels = when (ch) {
-                                1 -> "Mono (1 ch)"
-                                2 -> "Stereo (2 ch)"
-                                6 -> "5.1 Surround (6 ch)"
-                                8 -> "7.1 Surround (8 ch)"
-                                else -> "$ch channels"
+                try {
+                    extractor.setDataSource(context, item.uri, null)
+                    for (i in 0 until extractor.trackCount) {
+                        val format = extractor.getTrackFormat(i)
+                        val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
+                        if (mime.startsWith("video/") && videoCodec == "Unknown") {
+                            videoCodec = mime
+                            if (format.containsKey(MediaFormat.KEY_WIDTH)) width = format.getInteger(MediaFormat.KEY_WIDTH)
+                            if (format.containsKey(MediaFormat.KEY_HEIGHT)) height = format.getInteger(MediaFormat.KEY_HEIGHT)
+                            if (format.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                                fps = "${format.getInteger(MediaFormat.KEY_FRAME_RATE)} fps"
+                            }
+                            if (format.containsKey(MediaFormat.KEY_BIT_RATE)) {
+                                videoBitrate = "${format.getInteger(MediaFormat.KEY_BIT_RATE) / 1000} kbps"
+                            }
+                            if (durationMs == 0L && format.containsKey(MediaFormat.KEY_DURATION)) {
+                                durationMs = format.getLong(MediaFormat.KEY_DURATION) / 1000L
+                            }
+                        } else if (mime.startsWith("audio/") && audioCodec == "Unknown") {
+                            audioCodec = mime
+                            if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                                val ch = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                                channels = when (ch) {
+                                    1 -> "Mono (1 ch)"
+                                    2 -> "Stereo (2 ch)"
+                                    6 -> "5.1 Surround (6 ch)"
+                                    8 -> "7.1 Surround (8 ch)"
+                                    else -> "$ch channels"
+                                }
+                            }
+                            if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                                sampleRate = "${format.getInteger(MediaFormat.KEY_SAMPLE_RATE)} Hz"
+                            }
+                            if (format.containsKey(MediaFormat.KEY_BIT_RATE)) {
+                                audioBitrate = "${format.getInteger(MediaFormat.KEY_BIT_RATE) / 1000} kbps"
                             }
                         }
-                        if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-                            sampleRate = "${format.getInteger(MediaFormat.KEY_SAMPLE_RATE)} Hz"
-                        }
-                        if (format.containsKey(MediaFormat.KEY_BIT_RATE)) {
-                            audioBitrate = "${format.getInteger(MediaFormat.KEY_BIT_RATE) / 1000} kbps"
-                        }
                     }
+                } finally {
+                    runCatching { extractor.release() }
                 }
-                extractor.release()
             }
         }
 

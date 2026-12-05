@@ -24,6 +24,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -98,12 +99,20 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toAndroidRectF
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -232,6 +241,14 @@ fun PdVideoPlayerView(
     var isLongPressBoost by remember { mutableStateOf(false) }
     var isBrightnessHud by remember { mutableStateOf(false) }
     var isVolumeHud by remember { mutableStateOf(false) }
+    var lastUnmutedVolume by remember { mutableFloatStateOf(0.5f) }
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(isInPipMode, isLocked) {
+        if (!isInPipMode && !isLocked) {
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
 
     DisposableEffect(activity, uiConfig.keepScreenOn, uiConfig.autoRotateEnabled) {
         if (uiConfig.keepScreenOn) {
@@ -445,6 +462,70 @@ fun PdVideoPlayerView(
             .fillMaxSize()
             .background(Color.Black)
             .then(pipModifier)
+            .focusRequester(focusRequester)
+            .focusable()
+            .onPreviewKeyEvent { keyEvent ->
+                if (isInPipMode || isLocked || showTrackSheet || showSubtitleSheet || showSpeedSheet || showPinUnlockDialog) {
+                    return@onPreviewKeyEvent false
+                }
+                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val stepMs = uiConfig.gestures.doubleTapSeekSeconds * 1000L
+                when (keyEvent.key) {
+                    Key.Spacebar, Key.K, Key.MediaPlayPause -> {
+                        onTogglePlayPause()
+                        controlsVisible = true
+                        hudText = if (playbackState.isPlaying) "Paused" else "Playing"
+                        true
+                    }
+                    Key.DirectionLeft, Key.J -> {
+                        onSeekBy(-stepMs)
+                        controlsVisible = true
+                        hudText = "-${uiConfig.gestures.doubleTapSeekSeconds}s"
+                        true
+                    }
+                    Key.DirectionRight, Key.L -> {
+                        onSeekBy(stepMs)
+                        controlsVisible = true
+                        hudText = "+${uiConfig.gestures.doubleTapSeekSeconds}s"
+                        true
+                    }
+                    Key.DirectionUp -> {
+                        val step = (1f / maxVolume).coerceAtLeast(0.05f)
+                        volumeLevel = (volumeLevel + step).coerceIn(0f, 1f)
+                        if (volumeLevel > 0f) lastUnmutedVolume = volumeLevel
+                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (volumeLevel * maxVolume).toInt().coerceIn(0, maxVolume), 0)
+                        isVolumeHud = true
+                        hudText = "Volume ${(volumeLevel * 100).toInt()}%"
+                        true
+                    }
+                    Key.DirectionDown -> {
+                        val step = (1f / maxVolume).coerceAtLeast(0.05f)
+                        volumeLevel = (volumeLevel - step).coerceIn(0f, 1f)
+                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (volumeLevel * maxVolume).toInt().coerceIn(0, maxVolume), 0)
+                        isVolumeHud = true
+                        hudText = "Volume ${(volumeLevel * 100).toInt()}%"
+                        true
+                    }
+                    Key.M -> {
+                        if (volumeLevel > 0f) {
+                            lastUnmutedVolume = volumeLevel
+                            volumeLevel = 0f
+                            hudText = "Muted"
+                        } else {
+                            volumeLevel = lastUnmutedVolume.coerceAtLeast(0.25f)
+                            hudText = "Volume ${(volumeLevel * 100).toInt()}%"
+                        }
+                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (volumeLevel * maxVolume).toInt().coerceIn(0, maxVolume), 0)
+                        isVolumeHud = true
+                        true
+                    }
+                    Key.F, Key.C -> {
+                        controlsVisible = !controlsVisible
+                        true
+                    }
+                    else -> false
+                }
+            }
             .testTag("video_player_screen")
     ) {
         val boxWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
@@ -480,6 +561,16 @@ fun PdVideoPlayerView(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .pointerInput(isLocked) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (!isLocked && (event.type == PointerEventType.Enter || event.type == PointerEventType.Move)) {
+                                    controlsVisible = true
+                                }
+                            }
+                        }
+                    }
                     .pointerInput(isLocked, uiConfig.gestures.pinchToZoomEnabled) {
                         if (!isLocked && uiConfig.gestures.pinchToZoomEnabled) {
                             detectTransformGestures { _, pan, zoom, _ ->

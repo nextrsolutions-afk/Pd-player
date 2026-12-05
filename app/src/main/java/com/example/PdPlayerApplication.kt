@@ -56,10 +56,10 @@ class AppContainer(application: Application) {
         preferencesRepository = preferencesRepository
     )
 
-    val subtitleEngine = SubtitleEngine(application)
+    val subtitleEngine: SubtitleEngine by lazy { SubtitleEngine(application) }
     val balanceAndBoostAudioProcessor = BalanceAndBoostAudioProcessor()
     val audioEffectController = AndroidAudioEffectController()
-    val wifiTransferServer = WifiTransferServer(application)
+    val wifiTransferServer: WifiTransferServer by lazy { WifiTransferServer(application) }
 
     val imageLoader: ImageLoader by lazy {
         ImageLoader.Builder(application)
@@ -150,7 +150,7 @@ class PdPlayerApplication : Application() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (::container.isInitialized && level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+        if (::container.isInitialized && level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
             container.imageLoader.memoryCache?.clear()
         }
     }

@@ -48,6 +48,7 @@ class PdPlaybackService : MediaSessionService() {
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(15_000, 50_000, 1_500, 3_000)
+            .setBackBuffer(10_000, true)
             .build()
 
         val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
@@ -70,6 +71,12 @@ class PdPlaybackService : MediaSessionService() {
                     audioSessionId,
                     app.container.latestAudioFxConfig
                 )
+            }
+
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                val scheme = mediaItem?.localConfiguration?.uri?.scheme?.lowercase()
+                val isNetwork = scheme == "http" || scheme == "https" || scheme == "rtsp"
+                exoPlayer.setWakeMode(if (isNetwork) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
             }
         })
 
@@ -145,6 +152,8 @@ class PdPlaybackService : MediaSessionService() {
         val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent("PDPlayer/1.0 (Android)")
             .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(15_000)
         val defaultFactory = DefaultDataSource.Factory(this, httpFactory)
         val vaultFactory = VaultEncryptedDataSource.Factory(
             vaultDir = app.container.privacyVaultManager.vaultDir,

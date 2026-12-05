@@ -210,5 +210,8 @@ data class PdPlayerConfig(
     val handleAudioFocus: Boolean = true,
     val handleAudioBecomingNoisy: Boolean = true,
     val wakeModeLocal: Boolean = true,
+    val httpConnectTimeoutMs: Int = 15_000,
+    val httpReadTimeoutMs: Int = 15_000,
+    val backBufferDurationMs: Int = 10_000,
     val customDataSourceFactory: DataSource.Factory? = null
 )
