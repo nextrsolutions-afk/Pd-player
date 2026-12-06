@@ -73,16 +73,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.ImageLoader
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.R
 import com.example.data.local.db.FavoriteEntity
 import com.example.data.local.db.PlaybackHistoryEntity
@@ -134,7 +138,12 @@ fun HomeScreen(
 ) {
     val accents = LocalPdAccents.current
     var previewPhoto by remember { mutableStateOf<PersonalFileItem?>(null) }
-    val allLocalMedia = remember(videos, audios) { videos + audios }
+    val allLocalMediaByUri = remember(videos, audios) {
+        HashMap<String, MediaItemModel>(videos.size + audios.size).apply {
+            for (v in videos) put(v.uri.toString(), v)
+            for (a in audios) put(a.uri.toString(), a)
+        }
+    }
     val primaryVisualMedia = remember(videos, audios) {
         if (videos.isNotEmpty()) videos else audios
     }
@@ -250,9 +259,7 @@ fun HomeScreen(
                             val frac = if (entry.durationMs > 0) {
                                 (entry.positionMs.toFloat() / entry.durationMs.toFloat()).coerceIn(0f, 1f)
                             } else 0f
-                            val matchedMedia = remember(entry.uri, allLocalMedia) {
-                                allLocalMedia.firstOrNull { it.uri.toString() == entry.uri }
-                            }
+                            val matchedMedia = allLocalMediaByUri[entry.uri]
                             Card(
                                 modifier = Modifier
                                     .width(176.dp)
@@ -388,7 +395,7 @@ fun HomeScreen(
                         items(favorites.take(10), key = { it.uri }) { fav ->
                             AssistChip(
                                 onClick = {
-                                    val found = (videos + audios).firstOrNull { it.uri.toString() == fav.uri }
+                                    val found = allLocalMediaByUri[fav.uri]
                                     if (found != null) onPlayMedia(found, listOf(found))
                                 },
                                 label = { Text(fav.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -493,6 +500,7 @@ private fun HomePhotoGridTile(
     imageLoader: ImageLoader,
     onClick: () -> Unit
 ) {
+    val context = LocalContext.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -500,7 +508,16 @@ private fun HomePhotoGridTile(
             .clickable(onClick = onClick)
     ) {
         AsyncImage(
-            model = photo.uri,
+            model = remember(photo.uri, photo.lastModifiedMs) {
+                ImageRequest.Builder(context)
+                    .data(photo.uri)
+                    .memoryCacheKey("photo_${photo.uri}_${photo.lastModifiedMs}")
+                    .diskCacheKey("photo_${photo.uri}_${photo.lastModifiedMs}")
+                    .allowRgb565(true)
+                    .precision(Precision.INEXACT)
+                    .size(280)
+                    .build()
+            },
             imageLoader = imageLoader,
             contentDescription = photo.title,
             contentScale = ContentScale.Crop,

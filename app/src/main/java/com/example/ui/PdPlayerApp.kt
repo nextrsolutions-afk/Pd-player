@@ -132,6 +132,8 @@ import com.example.ui.theme.PdAccentPair
 import com.example.ui.theme.PdPlayerTheme
 import com.example.ui.viewmodel.PdPlayerViewModel
 import com.pdplayer.core.PdSubtitleConverter
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 private data class NavTab(
     val route: PdRoute,
@@ -165,9 +167,11 @@ fun PdPlayerApp(
     val libState by viewModel.libraryState.collectAsStateWithLifecycle()
     val filteredVideos by viewModel.filteredVideos.collectAsStateWithLifecycle()
     val filteredAudios by viewModel.filteredAudios.collectAsStateWithLifecycle()
-    val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
-    val activePlayer by viewModel.activePlayerFlow.collectAsStateWithLifecycle()
-    val decoderTelemetry by viewModel.decoderTelemetry.collectAsStateWithLifecycle()
+    val isPlayingPrivateMedia by remember(viewModel) {
+        viewModel.playbackState
+            .map { it.currentItem?.isPrivate == true }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = false)
     val audioCaps by viewModel.audioCapabilities.collectAsStateWithLifecycle()
     val recentHistory by viewModel.recentHistory.collectAsStateWithLifecycle()
     val continueWatching by viewModel.continueWatching.collectAsStateWithLifecycle()
@@ -364,7 +368,7 @@ fun PdPlayerApp(
             viewModel.showMessage("No subtitle cues available to export")
             return
         }
-        val baseName = (playbackState.currentItem?.title ?: "subtitles")
+        val baseName = (viewModel.playbackState.value.currentItem?.title ?: "subtitles")
             .replace(Regex("""[^a-zA-Z0-9._-]"""), "_")
             .take(40)
             .ifBlank { "subtitles" }
@@ -435,7 +439,7 @@ fun PdPlayerApp(
     val shouldSecureWindow = prefs.privacy.lockScreenPrivacyEnabled ||
         isAppLockActive ||
         isOnVaultRoute ||
-        (playbackState.currentItem?.isPrivate == true)
+        isPlayingPrivateMedia
 
     // FLAG_SECURE on lock screen privacy, app lock gate, Private Vault screen, and private playback
     DisposableEffect(activity, shouldSecureWindow) {
@@ -648,21 +652,16 @@ fun PdPlayerApp(
                     bottomBar = {
                         if (!isFullScreenPlayer && !isInPipMode) {
                             Column {
-                                if (playbackState.currentItem != null) {
-                                    MiniPlayerBar(
-                                        playbackState = playbackState,
-                                        onOpenPlayer = {
-                                            val item = playbackState.currentItem
-                                            if (item?.mediaType == MediaType.AUDIO || playbackState.audioOnlyMode) {
-                                                navController.navigate(PdRoute.AudioPlayer)
-                                            } else {
-                                                navController.navigate(PdRoute.VideoPlayer)
-                                            }
-                                        },
-                                        onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
-                                        onNext = { viewModel.playbackController.playNext() }
-                                    )
-                                }
+                                MiniPlayerHost(
+                                    viewModel = viewModel,
+                                    onOpenPlayer = { item, audioOnly ->
+                                        if (item.mediaType == MediaType.AUDIO || audioOnly) {
+                                            navController.navigate(PdRoute.AudioPlayer)
+                                        } else {
+                                            navController.navigate(PdRoute.VideoPlayer)
+                                        }
+                                    }
+                                )
                                 if (!useRail && isMainTabRoute) {
                                     PdBottomNavBar(
                                         tabs = MAIN_TABS,
@@ -1030,6 +1029,9 @@ fun PdPlayerApp(
                         }
 
                         composable<PdRoute.VideoPlayer> {
+                            val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+                            val activePlayer by viewModel.activePlayerFlow.collectAsStateWithLifecycle()
+                            val decoderTelemetry by viewModel.decoderTelemetry.collectAsStateWithLifecycle()
                             VideoPlayerScreen(
                                 playbackState = playbackState,
                                 player = activePlayer,
@@ -1131,6 +1133,7 @@ fun PdPlayerApp(
                         }
 
                         composable<PdRoute.AudioPlayer> {
+                            val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
                             AudioPlayerScreen(
                                 playbackState = playbackState,
                                 imageLoader = imageLoader,
@@ -1151,11 +1154,14 @@ fun PdPlayerApp(
                                         popUpTo(PdRoute.AudioPlayer) { inclusive = true }
                                     }
                                 },
-                                onOpenEqualizer = { navController.navigate(PdRoute.Equalizer) }
+                                onOpenEqualizer = { navController.navigate(PdRoute.Equalizer) },
+                                onRetry = { viewModel.playbackController.retryCurrentMedia() }
                             )
                         }
 
                         composable<PdRoute.Equalizer> {
+                            val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+                            val decoderTelemetry by viewModel.decoderTelemetry.collectAsStateWithLifecycle()
                             EqualizerScreen(
                                 config = prefs.audioFx,
                                 capabilities = audioCaps,
@@ -1452,6 +1458,7 @@ fun PdPlayerApp(
         }
 
         if (showSceneChaptersSheet) {
+            val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
             val activeUri = playbackState.currentItem?.uri?.toString()
             val scopedSceneState = when (val s = sceneState) {
                 is SceneDetectionState.Completed -> if (s.mediaUri == activeUri) s else SceneDetectionState.Idle
@@ -1469,6 +1476,21 @@ fun PdPlayerApp(
             )
         }
     }
+}
+
+@Composable
+private fun MiniPlayerHost(
+    viewModel: PdPlayerViewModel,
+    onOpenPlayer: (MediaItemModel, Boolean) -> Unit
+) {
+    val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+    val item = playbackState.currentItem ?: return
+    MiniPlayerBar(
+        playbackState = playbackState,
+        onOpenPlayer = { onOpenPlayer(item, playbackState.audioOnlyMode) },
+        onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
+        onNext = { viewModel.playbackController.playNext() }
+    )
 }
 
 @Composable

@@ -25,6 +25,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.extractor.DefaultExtractorsFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -96,6 +99,8 @@ class PdPlayerController(
     private var exactSeekApplied: Boolean = false
     private var isReleased = false
 
+    private var autoSwFallbackAttemptedForUri: String? = null
+
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             val pState = managedPlayer?.playbackState ?: Player.STATE_IDLE
@@ -148,6 +153,7 @@ class PdPlayerController(
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val idx = managedPlayer?.currentMediaItemIndex ?: 0
             val queueItem = _state.value.queue.getOrNull(idx)
+            autoSwFallbackAttemptedForUri = null
             _state.update {
                 it.copy(
                     currentIndex = idx,
@@ -185,6 +191,20 @@ class PdPlayerController(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            val currentUri = _state.value.currentItem?.uri?.toString()
+            val isDecoderError = error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+            if (isDecoderError &&
+                activeDecoderMode != PdDecoderMode.SOFTWARE &&
+                currentUri != null &&
+                autoSwFallbackAttemptedForUri != currentUri
+            ) {
+                autoSwFallbackAttemptedForUri = currentUri
+                setDecoderMode(PdDecoderMode.SOFTWARE)
+                return
+            }
             val mapped = mapPlaybackError(error)
             _state.update {
                 it.copy(
@@ -331,9 +351,15 @@ class PdPlayerController(
         check(!isReleased) { "PdPlayerController has already been released" }
         managedPlayer?.let { return it }
         externalPlayerProvider?.let { provider ->
-            val ext = provider.invoke()
-            attachExternalPlayer(ext)
-            return ext
+            try {
+                val ext = provider.invoke()
+                attachExternalPlayer(ext)
+                return ext
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Fall back to in-process ExoPlayer if MediaController service bind fails/times out
+            }
         }
         return ensurePlayer()
     }
@@ -343,7 +369,7 @@ class PdPlayerController(
         val current = managedPlayer
         if (current != null) {
             action(current)
-        } else if (externalPlayerProvider != null) {
+        } else {
             scope.launch {
                 runCatching { ensurePlayerOrExternal() }
                     .onSuccess { player -> action(player) }
@@ -367,6 +393,8 @@ class PdPlayerController(
             .setReadTimeoutMs(config.httpReadTimeoutMs)
         val defaultFactory = DefaultDataSource.Factory(appContext, httpFactory)
         val dsFactory: DataSource.Factory = config.customDataSourceFactory ?: defaultFactory
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
 
         val renderersFactory = PdCoreRenderersFactory(
             context = appContext,
@@ -375,23 +403,36 @@ class PdPlayerController(
             enableExtensionRenderers = config.enableExtensionRenderers,
             preferHardwareOnAuto = { batterySaverModeEnabled }
         )
+        val trackSelector = DefaultTrackSelector(appContext).apply {
+            parameters = buildUponParameters()
+                .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+                .setMaxVideoBitrate(Int.MAX_VALUE)
+                .setExceedVideoConstraintsIfNecessary(true)
+                .setExceedAudioConstraintsIfNecessary(true)
+                .setExceedRendererCapabilitiesIfNecessary(true)
+                .build()
+        }
         val backBufferMs = if (config.lowMemoryMode) {
             config.backBufferDurationMs.coerceAtMost(5_000)
         } else {
             config.backBufferDurationMs
         }
+        val targetBufferBytes = if (config.lowMemoryMode) 24 * 1024 * 1024 else 64 * 1024 * 1024
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                if (config.lowMemoryMode) 8_000 else 15_000,
-                if (config.lowMemoryMode) 20_000 else 50_000,
-                1_500,
-                3_000
+                if (config.lowMemoryMode) 6_000 else 10_000,
+                if (config.lowMemoryMode) 18_000 else 32_000,
+                500,
+                1_000
             )
+            .setTargetBufferBytes(targetBufferBytes)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .setBackBuffer(backBufferMs, true)
             .build()
 
         val builder = ExoPlayer.Builder(appContext, renderersFactory)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
+            .setTrackSelector(trackSelector)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory, extractorsFactory))
             .setLoadControl(loadControl)
             .setHandleAudioBecomingNoisy(config.handleAudioBecomingNoisy)
 
@@ -451,8 +492,10 @@ class PdPlayerController(
     ) {
         if (isReleased) return
         playMediaJob?.cancel()
-        val effectiveQueue = if (queue.isEmpty()) listOf(item) else queue
-        val startIdx = effectiveQueue.indexOfFirst { it.uri == item.uri }.coerceAtLeast(0)
+        autoSwFallbackAttemptedForUri = null
+        val fullQueue = if (queue.isEmpty()) listOf(item) else queue
+        val fullStartIdx = fullQueue.indexOfFirst { it.uri == item.uri }.coerceAtLeast(0)
+        val (effectiveQueue, startIdx) = windowQueueForIpc(fullQueue, fullStartIdx)
         val clampedStartPos = startPositionMs.coerceAtLeast(0L)
         val resolvedSpeed = (playbackSpeed ?: _state.value.playbackSpeed).coerceIn(0.25f, 4.0f)
 
@@ -490,10 +533,12 @@ class PdPlayerController(
         }
 
         playMediaJob = scope.launch {
-            var initialLoadedCues: List<PdSubtitleCueItem> = emptyList()
-            val mediaItems = withContext(Dispatchers.IO) {
-                effectiveQueue.mapIndexed { idx, qItem ->
-                    val subConfig = if (idx == startIdx && externalSubtitleUri != null) {
+            try {
+                var initialLoadedCues: List<PdSubtitleCueItem> = emptyList()
+                val mediaItems = if (externalSubtitleUri == null) {
+                    effectiveQueue.map { qItem -> buildMedia3Item(qItem, null) }
+                } else {
+                    withContext(Dispatchers.IO) {
                         val prepResult = subtitleEngine.prepareExternalSubtitle(
                             externalSubtitleUri,
                             subtitleEncoding,
@@ -502,49 +547,66 @@ class PdPlayerController(
                         if (prepResult != null) {
                             initialLoadedCues = prepResult.parsedCues
                         }
-                        prepResult?.config
-                    } else null
-                    buildMedia3Item(qItem, subConfig)
-                }
-            }
-            if (!isActive || isReleased) return@launch
-
-            _state.update {
-                it.copy(
-                    loadedSubtitleCues = initialLoadedCues,
-                    lifecycleState = PdPlaybackLifecycleState.PREPARING
-                )
-            }
-
-            runCatching { ensurePlayerOrExternal() }
-                .onSuccess { player ->
-                    if (!isActive || isReleased) return@onSuccess
-                    if (ownsPlayerInstance && player is ExoPlayer) {
-                        val wake = when {
-                            item.isNetworkStream -> C.WAKE_MODE_NETWORK
-                            config.wakeModeLocal -> C.WAKE_MODE_LOCAL
-                            else -> C.WAKE_MODE_NONE
+                        effectiveQueue.mapIndexed { idx, qItem ->
+                            buildMedia3Item(
+                                qItem,
+                                if (idx == startIdx) prepResult?.config else null
+                            )
                         }
-                        player.setWakeMode(wake)
                     }
-                    syncPauseAtEndOfMediaItems(player)
-                    player.setMediaItems(mediaItems, startIdx, clampedStartPos)
-                    player.playbackParameters = PlaybackParameters(resolvedSpeed, 1.0f)
-                    player.prepare()
-                    player.playWhenReady = autoPlay
                 }
-                .onFailure { err ->
-                    if (!isActive || err is kotlinx.coroutines.CancellationException) return@onFailure
-                    val mapped = PdPlayerError.UnexpectedError(err.message ?: "Playback service error", err)
-                    _state.update {
-                        it.copy(
-                            isBuffering = false,
-                            lifecycleState = PdPlaybackLifecycleState.ERROR,
-                            error = mapped
+                if (!isActive || isReleased) return@launch
+
+                _state.update {
+                    it.copy(
+                        loadedSubtitleCues = initialLoadedCues,
+                        lifecycleState = PdPlaybackLifecycleState.PREPARING
+                    )
+                }
+
+                val player = ensurePlayerOrExternal()
+                if (!isActive || isReleased) return@launch
+                if (ownsPlayerInstance && player is ExoPlayer) {
+                    val wake = when {
+                        item.isNetworkStream -> C.WAKE_MODE_NETWORK
+                        config.wakeModeLocal -> C.WAKE_MODE_LOCAL
+                        else -> C.WAKE_MODE_NONE
+                    }
+                    player.setWakeMode(wake)
+                    if (config.handleAudioFocus) {
+                        val contentType = if (item.mediaType == PdMediaType.AUDIO || audioOnly) {
+                            C.AUDIO_CONTENT_TYPE_MUSIC
+                        } else {
+                            C.AUDIO_CONTENT_TYPE_MOVIE
+                        }
+                        player.setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setContentType(contentType)
+                                .setUsage(C.USAGE_MEDIA)
+                                .build(),
+                            true
                         )
                     }
-                    _events.tryEmit(PdPlayerEvent.ErrorOccurred(mapped))
                 }
+                syncPauseAtEndOfMediaItems(player)
+                player.setMediaItems(mediaItems, startIdx, clampedStartPos)
+                player.playbackParameters = PlaybackParameters(resolvedSpeed, 1.0f)
+                player.playWhenReady = autoPlay
+                player.prepare()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                if (!isActive) return@launch
+                val mapped = PdPlayerError.UnexpectedError(err.message ?: "Playback service error", err)
+                _state.update {
+                    it.copy(
+                        isBuffering = false,
+                        lifecycleState = PdPlaybackLifecycleState.ERROR,
+                        error = mapped
+                    )
+                }
+                _events.tryEmit(PdPlayerEvent.ErrorOccurred(mapped))
+            }
         }
     }
 
@@ -578,8 +640,10 @@ class PdPlayerController(
     }
 
     fun play() {
-        restoreNormalSeekParameters(managedPlayer)
-        managedPlayer?.play()
+        withManagedOrExternalPlayer { p ->
+            restoreNormalSeekParameters(p)
+            resumeOrPreparePlayer(p)
+        }
     }
 
     fun pause() {
@@ -592,8 +656,59 @@ class PdPlayerController(
                 p.pause()
             } else {
                 restoreNormalSeekParameters(p)
+                resumeOrPreparePlayer(p)
+            }
+        }
+    }
+
+    private fun resumeOrPreparePlayer(p: Player) {
+        when (p.playbackState) {
+            Player.STATE_ENDED -> {
+                p.seekTo(0L)
+                p.playWhenReady = true
                 p.play()
             }
+            Player.STATE_IDLE -> {
+                if (p.mediaItemCount > 0) {
+                    p.playWhenReady = true
+                    p.prepare()
+                    p.play()
+                } else {
+                    _state.value.currentItem?.let { current ->
+                        playMedia(
+                            item = current,
+                            queue = _state.value.queue.ifEmpty { listOf(current) },
+                            startPositionMs = _state.value.positionMs,
+                            audioOnly = _state.value.audioOnlyMode
+                        )
+                    }
+                }
+            }
+            else -> {
+                p.playWhenReady = true
+                p.play()
+            }
+        }
+    }
+
+    internal companion object {
+        const val MAX_BINDER_SAFE_QUEUE = 80
+
+        fun windowQueueForIpc(
+            queue: List<PdMediaItem>,
+            startIdx: Int,
+            maxWindowSize: Int = MAX_BINDER_SAFE_QUEUE
+        ): Pair<List<PdMediaItem>, Int> {
+            if (queue.size <= maxWindowSize || maxWindowSize <= 0) {
+                return queue to startIdx.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
+            }
+            val safeIdx = startIdx.coerceIn(0, queue.lastIndex)
+            val half = maxWindowSize / 2
+            val maxStart = (queue.size - maxWindowSize).coerceAtLeast(0)
+            val windowStart = (safeIdx - half).coerceIn(0, maxStart)
+            val windowEnd = (windowStart + maxWindowSize).coerceAtMost(queue.size)
+            val sliced = queue.subList(windowStart, windowEnd).toList()
+            return sliced to (safeIdx - windowStart)
         }
     }
 
@@ -1109,18 +1224,23 @@ class PdPlayerController(
         subtitleConfig: MediaItem.SubtitleConfiguration? = null
     ): MediaItem {
         val isPrivateMedia = item.isPrivate || item.uri.scheme == "pdvault"
+        val isAudioFlag = android.os.Bundle().apply {
+            putBoolean("pd_is_audio", item.mediaType == PdMediaType.AUDIO)
+        }
         val metadata = if (isPrivateMedia) {
             MediaMetadata.Builder()
                 .setTitle("Protected Media")
                 .setArtist("Private Vault")
                 .setIsBrowsable(false)
                 .setIsPlayable(true)
+                .setExtras(isAudioFlag)
                 .build()
         } else {
             MediaMetadata.Builder()
                 .setTitle(item.title)
                 .setArtist(item.artist ?: item.folderName)
                 .setAlbumTitle(item.album)
+                .setExtras(isAudioFlag)
                 .build()
         }
         val builder = MediaItem.Builder()

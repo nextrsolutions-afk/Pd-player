@@ -92,7 +92,8 @@ import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.decode.VideoFrameDecoder
 import coil.request.ImageRequest
-import coil.request.videoFrameMillis
+import coil.request.videoFramePercent
+import coil.size.Precision
 import android.content.ContentUris
 import android.net.Uri
 import com.example.PdPlayerApplication
@@ -143,7 +144,7 @@ fun rememberVideoImageLoader(): ImageLoader {
             .components {
                 add(VideoFrameDecoder.Factory())
             }
-            .crossfade(true)
+            .crossfade(false)
             .build()
     }
 }
@@ -239,11 +240,17 @@ fun MediaThumbnail(
     ) {
         if (item.mediaType == MediaType.VIDEO && !item.isPrivate && !item.isNetworkStream) {
             AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(item.uri)
-                    .videoFrameMillis(2000L)
-                    .size(320)
-                    .build(),
+                model = remember(item.uri, item.dateAddedSec) {
+                    ImageRequest.Builder(context)
+                        .data(item.uri)
+                        .memoryCacheKey("thumb_${item.uri}_${item.dateAddedSec}")
+                        .diskCacheKey("thumb_${item.uri}_${item.dateAddedSec}")
+                        .allowRgb565(true)
+                        .precision(Precision.INEXACT)
+                        .videoFramePercent(0.05)
+                        .size(280)
+                        .build()
+                },
                 imageLoader = imageLoader,
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
@@ -257,10 +264,16 @@ fun MediaThumbnail(
             }
             if (albumArtUri != null && !item.isPrivate) {
                 AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(albumArtUri)
-                        .size(320)
-                        .build(),
+                    model = remember(albumArtUri) {
+                        ImageRequest.Builder(context)
+                            .data(albumArtUri)
+                            .memoryCacheKey("album_${item.albumId}")
+                            .diskCacheKey("album_${item.albumId}")
+                            .allowRgb565(true)
+                            .precision(Precision.INEXACT)
+                            .size(240)
+                            .build()
+                    },
                     imageLoader = imageLoader,
                     placeholder = painterResource(id = R.drawable.img_audio_vinyl_1796376693524),
                     error = painterResource(id = R.drawable.img_audio_vinyl_1796376693524),

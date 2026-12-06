@@ -80,7 +80,8 @@ fun AudioPlayerScreen(
     onCancelSleepTimer: () -> Unit,
     onJumpQueue: (Int) -> Unit,
     onSwitchToVideo: () -> Unit,
-    onOpenEqualizer: () -> Unit
+    onOpenEqualizer: () -> Unit,
+    onRetry: () -> Unit = {}
 ) {
     PdAudioPlayerView(
         playbackState = playbackState.toCore(),
@@ -98,7 +99,8 @@ fun AudioPlayerScreen(
         onCancelSleepTimer = onCancelSleepTimer,
         onJumpQueue = onJumpQueue,
         onSwitchToVideo = onSwitchToVideo,
-        onOpenEqualizer = onOpenEqualizer
+        onOpenEqualizer = onOpenEqualizer,
+        onRetry = onRetry
     )
 }
 

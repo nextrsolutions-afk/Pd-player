@@ -31,11 +31,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -106,7 +106,8 @@ class PlaybackController(
             lowMemoryMode = container.lowMemoryMode,
             autoPlayNext = container.autoPlayNext,
             batterySaverMode = container.batterySaverMode,
-            manageAudioEffects = false
+            manageAudioEffects = false,
+            customDataSourceFactory = container.createMediaDataSourceFactory()
         ),
         externalPlayerProvider = { awaitConnectedMediaController() },
         onSetExactSeekMode = { exact ->
@@ -219,7 +220,7 @@ class PlaybackController(
             connectionDeferred = it
         }
         return try {
-            withTimeout(6_000L) {
+            withTimeout(2_500L) {
                 deferred.await()
             }
         } catch (t: Throwable) {
@@ -246,12 +247,17 @@ class PlaybackController(
         lastSavedPositionTick = 0L
 
         preparePlayJob = scope.launch {
+            val prefs = container.latestPreferences
+            val itemUriStr = item.uri.toString()
             val prepared = withContext(Dispatchers.IO) {
-                val prefs = container.preferencesRepository.preferencesFlow.first()
-                val savedSettings = container.mediaRepository.getVideoSettings(item.uri.toString())
-                val resumeMs = if (prefs.resumePlayback) {
-                    container.mediaRepository.getSavedPositionMs(item.uri.toString())
-                } else 0L
+                val settingsDeferred = async { container.mediaRepository.getVideoSettings(itemUriStr) }
+                val resumeDeferred = async {
+                    if (prefs.resumePlayback) {
+                        container.mediaRepository.getSavedPositionMs(itemUriStr)
+                    } else 0L
+                }
+                val savedSettings = settingsDeferred.await()
+                val resumeMs = resumeDeferred.await()
 
                 val startPos = if (item.durationMs > 0 && resumeMs >= item.durationMs - 4000L) 0L else resumeMs
                 val effectiveSpeed = savedSettings?.playbackSpeed ?: prefs.defaultPlaybackSpeed
@@ -263,11 +269,7 @@ class PlaybackController(
                 } ?: prefs.decoderMode
                 val effectiveDelay = savedSettings?.subtitleDelayMs ?: prefs.subtitles.defaultDelayMs
                 val effectiveRotation = savedSettings?.rotationDegrees ?: 0
-
-                var extSubUri: Uri? = savedSettings?.externalSubtitleUri?.let { Uri.parse(it) }
-                if (extSubUri == null && !audioOnly && prefs.subtitles.autoDetectExternalSubtitles) {
-                    extSubUri = container.subtitleEngine.findMatchingExternalSubtitle(item)
-                }
+                val extSubUri: Uri? = savedSettings?.externalSubtitleUri?.let { Uri.parse(it) }
 
                 PreparedPlaybackConfig(
                     startPos = startPos,
@@ -284,9 +286,11 @@ class PlaybackController(
             }
             if (!isActive || isReleased) return@launch
 
-            itemsByUri.clear()
+            if (itemsByUri.size > 500) {
+                itemsByUri.clear()
+            }
             queue.forEach { itemsByUri[it.uri.toString()] = it }
-            itemsByUri[item.uri.toString()] = item
+            itemsByUri[itemUriStr] = item
 
             container.hasExplicitDecoderOverride = true
             container.activeDecoderMode = prepared.effectiveDecoder
@@ -306,6 +310,24 @@ class PlaybackController(
                 decoderMode = prepared.effectiveDecoder.toCore(),
                 rotationDegrees = prepared.effectiveRotation
             )
+
+            // Detect sidecar subtitle asynchronously AFTER starting playback so playback startup stays instant
+            if (prepared.extSubUri == null &&
+                !audioOnly &&
+                !item.isPrivate &&
+                !item.isNetworkStream &&
+                prefs.subtitles.autoDetectExternalSubtitles
+            ) {
+                scope.launch {
+                    val detected = withContext(Dispatchers.IO) {
+                        container.subtitleEngine.findMatchingExternalSubtitle(item)
+                    } ?: return@launch
+                    val cur = coreController.state.value
+                    if (!isReleased && cur.currentItem?.uri == item.uri && cur.externalSubtitleUri == null) {
+                        coreController.attachExternalSubtitle(detected, prepared.subtitleEncoding)
+                    }
+                }
+            }
         }
     }
 
@@ -398,9 +420,7 @@ class PlaybackController(
     }
 
     suspend fun attachExternalSubtitle(uri: Uri, encodingOverride: String? = null): Result<String> {
-        val encoding = withContext(Dispatchers.IO) {
-            encodingOverride ?: container.preferencesRepository.preferencesFlow.first().subtitles.encodingCharset
-        }
+        val encoding = encodingOverride ?: container.latestPreferences.subtitles.encodingCharset
         val result = coreController.attachExternalSubtitle(uri, encoding)
         if (result.isSuccess) {
             persistCurrentVideoSettings()
@@ -409,13 +429,9 @@ class PlaybackController(
     }
 
     fun updateSubtitleDelay(newDelayMs: Long) {
-        scope.launch {
-            val encoding = withContext(Dispatchers.IO) {
-                container.preferencesRepository.preferencesFlow.first().subtitles.encodingCharset
-            }
-            coreController.updateSubtitleDelay(newDelayMs, encoding)
-            persistCurrentVideoSettings()
-        }
+        val encoding = container.latestPreferences.subtitles.encodingCharset
+        coreController.updateSubtitleDelay(newDelayMs, encoding)
+        persistCurrentVideoSettings()
     }
 
     fun applyEditedSubtitleCues(

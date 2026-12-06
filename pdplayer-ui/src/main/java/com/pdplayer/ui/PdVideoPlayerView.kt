@@ -702,28 +702,9 @@ fun PdVideoPlayerView(
         val boxHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val isWidePlayer = maxWidth >= 560.dp
 
-        AndroidView(
-            factory = { ctx ->
-                val inflated = runCatching {
-                    LayoutInflater.from(ctx).inflate(R.layout.pd_texture_player_view, null, false) as? PlayerView
-                }.getOrNull()
-                (inflated ?: PlayerView(ctx)).apply {
-                    useController = false
-                    subtitleView?.visibility = View.GONE
-                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                    setKeepContentOnPlayerReset(false)
-                    this.player = player
-                    this.resizeMode = resizeMode
-                }
-            },
-            update = { view ->
-                if (view.player !== player) view.player = player
-                if (view.resizeMode != resizeMode) view.resizeMode = resizeMode
-            },
-            onRelease = { view ->
-                view.player = null
-            },
-            modifier = Modifier
+        val useTextureSurface = (playbackState.rotationDegrees % 360) != 0 || zoomScale > 1.01f
+        val viewModifier = if (useTextureSurface) {
+            Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     scaleX = zoomScale
@@ -732,7 +713,40 @@ fun PdVideoPlayerView(
                     translationY = panOffset.y
                     rotationZ = playbackState.rotationDegrees.toFloat()
                 }
-        )
+        } else {
+            Modifier.fillMaxSize()
+        }
+
+        androidx.compose.runtime.key(useTextureSurface) {
+            val layoutRes = if (useTextureSurface) {
+                R.layout.pd_texture_player_view
+            } else {
+                R.layout.pd_surface_player_view
+            }
+            AndroidView(
+                factory = { ctx ->
+                    val inflated = runCatching {
+                        LayoutInflater.from(ctx).inflate(layoutRes, null, false) as? PlayerView
+                    }.getOrNull()
+                    (inflated ?: PlayerView(ctx)).apply {
+                        useController = false
+                        subtitleView?.visibility = View.GONE
+                        setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                        setKeepContentOnPlayerReset(false)
+                        this.player = player
+                        this.resizeMode = resizeMode
+                    }
+                },
+                update = { view ->
+                    if (view.player !== player) view.player = player
+                    if (view.resizeMode != resizeMode) view.resizeMode = resizeMode
+                },
+                onRelease = { view ->
+                    view.player = null
+                },
+                modifier = viewModifier
+            )
+        }
 
         if (!isInPipMode) {
             Box(

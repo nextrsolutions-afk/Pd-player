@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
@@ -44,10 +45,12 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -79,6 +82,7 @@ import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.pdplayer.core.PdMediaType
+import com.pdplayer.core.PdPlaybackLifecycleState
 import com.pdplayer.core.PdPlaybackState
 import com.pdplayer.core.PdRepeatMode
 
@@ -100,7 +104,8 @@ fun PdAudioPlayerView(
     onCancelSleepTimer: () -> Unit = {},
     onJumpQueue: (Int) -> Unit = {},
     onSwitchToVideo: () -> Unit = {},
-    onOpenEqualizer: (() -> Unit)? = null
+    onOpenEqualizer: (() -> Unit)? = null,
+    onRetry: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val resolvedLoader = imageLoader ?: remember(context) { ImageLoader(context) }
@@ -264,6 +269,62 @@ fun PdAudioPlayerView(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+
+            val errMsg = playbackState.error?.message
+            val isLoadingAudio = errMsg == null && (
+                playbackState.isBuffering ||
+                    playbackState.lifecycleState == PdPlaybackLifecycleState.INITIALIZING ||
+                    playbackState.lifecycleState == PdPlaybackLifecycleState.PREPARING
+                )
+            if (errMsg != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("audio_error_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = errMsg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = onRetry,
+                            modifier = Modifier.testTag("audio_retry_btn")
+                        ) {
+                            Text("Retry")
+                        }
+                    }
+                }
+            } else if (isLoadingAudio) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("audio_loading_indicator"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(0.55f),
+                        color = audioCyan
+                    )
+                    Text(
+                        text = "Loading audio...",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             val dur = playbackState.durationMs.coerceAtLeast(1L)

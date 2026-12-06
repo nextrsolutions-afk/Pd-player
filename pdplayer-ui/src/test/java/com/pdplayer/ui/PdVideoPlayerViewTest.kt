@@ -5,6 +5,7 @@ import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.view.LayoutInflater
+import android.view.SurfaceView
 import android.view.TextureView
 import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
@@ -285,10 +286,13 @@ class PdVideoPlayerViewTest {
     }
 
     @Test
-    fun `PdVideoPlayerView inflates TextureView PlayerView, gates loading spinner on lifecycle, and guards empty PiP Rect`() {
+    fun `PdVideoPlayerView inflates SurfaceView and TextureView PlayerViews, gates loading spinner on lifecycle, and guards empty PiP Rect`() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val surfaceInflated = LayoutInflater.from(context).inflate(R.layout.pd_surface_player_view, null, false) as PlayerView
+        assertTrue("Default PlayerView must use SurfaceView for zero-copy 4K/8K playback", surfaceInflated.videoSurfaceView is SurfaceView)
+
         val inflated = LayoutInflater.from(context).inflate(R.layout.pd_texture_player_view, null, false) as PlayerView
-        assertTrue("PlayerView must use TextureView for Compose transforms", inflated.videoSurfaceView is TextureView)
+        assertTrue("Rotated/zoomed PlayerView must use TextureView for Compose transforms", inflated.videoSurfaceView is TextureView)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val pip = buildPdPipParams(
@@ -337,5 +341,49 @@ class PdVideoPlayerViewTest {
         )
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("player_loading_indicator").assertDoesNotExist()
+    }
+
+    @Test
+    fun `PdAudioPlayerView shows buffering progress during preparation and displays error card with Retry`() {
+        var retried = false
+        var audioState by mutableStateOf(
+            PdPlaybackState(
+                currentItem = PdMediaItem(
+                    id = 99L,
+                    uri = Uri.parse("https://example.com/song.mp3"),
+                    title = "Midnight Melody",
+                    mediaType = PdMediaType.AUDIO,
+                    durationMs = 215_000L
+                ),
+                isBuffering = true,
+                lifecycleState = PdPlaybackLifecycleState.PREPARING
+            )
+        )
+
+        composeRule.setContent {
+            MaterialTheme {
+                PdAudioPlayerView(
+                    playbackState = audioState,
+                    onBack = {},
+                    onTogglePlayPause = {},
+                    onSeekTo = {},
+                    onRetry = { retried = true }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("audio_loading_indicator").assertIsDisplayed()
+
+        audioState = audioState.copy(
+            isBuffering = false,
+            lifecycleState = PdPlaybackLifecycleState.ERROR,
+            error = PdPlayerError.SourceError("Unsupported audio container")
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("audio_loading_indicator").assertDoesNotExist()
+        composeRule.onNodeWithTag("audio_error_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("audio_retry_btn").performClick()
+        assertTrue(retried)
     }
 }

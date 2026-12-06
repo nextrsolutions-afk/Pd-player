@@ -211,6 +211,7 @@ class PdPlayerViewModel(
             }
         }
         viewModelScope.launch {
+            kotlinx.coroutines.delay(2_500L)
             val mgmt = preferences.value.management
             activityLogger.pruneExpiredLogs(mgmt.activityLogRetentionDays)
             if (mgmt.autoCleanTempCache) {
@@ -362,17 +363,22 @@ class PdPlayerViewModel(
             val audios = audiosDeferred.await()
             lastScannedMediaVersion = repo.getMediaStoreVersion()
             val showHidden = preferences.value.showHiddenFolders
-            val (folders, duplicates) = withContext(Dispatchers.Default) {
-                repo.buildFolders(videos, audios, showHidden) to repo.findDuplicateGroups(videos + audios)
+            val folders = withContext(Dispatchers.Default) {
+                repo.buildFolders(videos, audios, showHidden)
             }
             _libraryState.update {
                 it.copy(
                     isScanning = false,
                     videos = videos,
                     audios = audios,
-                    folders = folders,
-                    duplicateGroups = duplicates
+                    folders = folders
                 )
+            }
+            val duplicates = withContext(Dispatchers.Default) {
+                repo.findDuplicateGroups(videos + audios)
+            }
+            _libraryState.update {
+                it.copy(duplicateGroups = duplicates)
             }
         }
     }

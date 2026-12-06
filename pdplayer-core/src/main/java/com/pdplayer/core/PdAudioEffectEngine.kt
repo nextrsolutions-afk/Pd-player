@@ -6,7 +6,6 @@ import android.media.audiofx.Virtualizer
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
-import androidx.media3.common.audio.AudioProcessor.UnhandledAudioFormatException
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,7 +21,7 @@ import kotlin.math.sqrt
 import kotlin.math.tanh
 
 /**
- * Real-time PCM-16 AudioProcessor supporting:
+ * Real-time PCM AudioProcessor (PCM-16 & PCM-Float) supporting:
  * - Hum filter (90 Hz 1st-order HPF) & downward noise gate
  * - Dialogue clarity peaking EQ (+4.5 dB @ 2.4 kHz, Q = 1.1)
  * - Smart loudness normalization (RMS envelope AGC toward -16 dBFS)
@@ -70,8 +69,13 @@ class PdBalanceAndBoostAudioProcessor : BaseAudioProcessor() {
     }
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
-        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
-            throw UnhandledAudioFormatException(inputAudioFormat)
+        val encoding = inputAudioFormat.encoding
+        if (inputAudioFormat.channelCount <= 0 ||
+            (encoding != C.ENCODING_PCM_16BIT && encoding != C.ENCODING_PCM_FLOAT)
+        ) {
+            // Bypass processor cleanly for passthrough/24-bit/32-bit/unrecognized PCM formats
+            // so DefaultAudioSink never fails configuration on Hi-Res or surround audio.
+            return AudioFormat.NOT_SET
         }
         recomputeCoefficients(inputAudioFormat.sampleRate.coerceAtLeast(8_000))
         return inputAudioFormat
@@ -122,138 +126,180 @@ class PdBalanceAndBoostAudioProcessor : BaseAudioProcessor() {
         }
 
         val channels = inputAudioFormat.channelCount
+        val isFloat = inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
+        val bytesPerSample = if (isFloat) 4 else 2
         val gain = 1.0f + (current.volumeBoostPercent.coerceIn(0, 100) / 100f) * 1.5f
         val trebleAmt = (current.trebleBoostLevel.coerceIn(0, 100) / 100f) * 0.65f
         val bal = current.leftRightBalance.coerceIn(-1f, 1f)
         val leftGain = if (bal > 0f) 1f - bal else 1f
         val rightGain = if (bal < 0f) 1f + bal else 1f
 
-        if (channels == 2) {
-            while (inputBuffer.remaining() >= 4) {
-                var l = inputBuffer.short / 32768f
-                var r = inputBuffer.short / 32768f
+        when (channels) {
+            2 -> {
+                val frameBytes = bytesPerSample * 2
+                while (inputBuffer.remaining() >= frameBytes) {
+                    var l = readSample(inputBuffer, isFloat)
+                    var r = readSample(inputBuffer, isFloat)
 
-                if (current.monoAudioEnabled) {
-                    val mono = (l + r) * 0.5f
-                    l = mono
-                    r = mono
-                }
-
-                if (current.noiseReductionEnabled) {
-                    val outL = hpfAlpha * (hpfPrevOutL + l - hpfPrevInL)
-                    hpfPrevInL = l
-                    hpfPrevOutL = outL
-                    l = outL
-
-                    val outR = hpfAlpha * (hpfPrevOutR + r - hpfPrevInR)
-                    hpfPrevInR = r
-                    hpfPrevOutR = outR
-                    r = outR
-
-                    val level = maxOf(abs(l), abs(r))
-                    gateEnvelope = if (level > gateEnvelope) {
-                        gateEnvelope * 0.85f + level * 0.15f
-                    } else {
-                        gateEnvelope * 0.995f + level * 0.005f
+                    if (current.monoAudioEnabled) {
+                        val mono = (l + r) * 0.5f
+                        l = mono
+                        r = mono
                     }
-                    if (gateEnvelope < 0.008f) {
-                        val atten = (gateEnvelope / 0.008f).coerceIn(0.15f, 1f)
-                        l *= atten
-                        r *= atten
+
+                    if (current.noiseReductionEnabled) {
+                        val outL = hpfAlpha * (hpfPrevOutL + l - hpfPrevInL)
+                        hpfPrevInL = l
+                        hpfPrevOutL = outL
+                        l = outL
+
+                        val outR = hpfAlpha * (hpfPrevOutR + r - hpfPrevInR)
+                        hpfPrevInR = r
+                        hpfPrevOutR = outR
+                        r = outR
+
+                        val level = maxOf(abs(l), abs(r))
+                        gateEnvelope = if (level > gateEnvelope) {
+                            gateEnvelope * 0.85f + level * 0.15f
+                        } else {
+                            gateEnvelope * 0.995f + level * 0.005f
+                        }
+                        if (gateEnvelope < 0.008f) {
+                            val atten = (gateEnvelope / 0.008f).coerceIn(0.15f, 1f)
+                            l *= atten
+                            r *= atten
+                        }
                     }
+
+                    if (current.dialogueClarityEnabled) {
+                        val yL = b0 * l + b1 * bqIn1L + b2 * bqIn2L - a1 * bqOut1L - a2 * bqOut2L
+                        bqIn2L = bqIn1L; bqIn1L = l
+                        bqOut2L = bqOut1L; bqOut1L = yL
+                        l = yL
+
+                        val yR = b0 * r + b1 * bqIn1R + b2 * bqIn2R - a1 * bqOut1R - a2 * bqOut2R
+                        bqIn2R = bqIn1R; bqIn1R = r
+                        bqOut2R = bqOut1R; bqOut1R = yR
+                        r = yR
+                    }
+
+                    if (current.audioNormalizationEnabled) {
+                        val energy = (l * l + r * r) * 0.5f
+                        agcRmsSq = agcRmsSq * 0.999f + energy * 0.001f
+                        val rms = sqrt(agcRmsSq.coerceAtLeast(1e-6f))
+                        val targetAgc = (0.16f / rms).coerceIn(0.5f, 2.4f)
+                        agcGain = agcGain * 0.995f + targetAgc * 0.005f
+                        l *= agcGain
+                        r *= agcGain
+                    }
+
+                    if (trebleAmt > 0f) {
+                        val hl = l - prevLeftSample
+                        val hr = r - prevRightSample
+                        prevLeftSample = l
+                        prevRightSample = r
+                        l += hl * trebleAmt
+                        r += hr * trebleAmt
+                    }
+
+                    writeSample(outputBuffer, softLimit(l * gain * leftGain), isFloat)
+                    writeSample(outputBuffer, softLimit(r * gain * rightGain), isFloat)
                 }
-
-                if (current.dialogueClarityEnabled) {
-                    val yL = b0 * l + b1 * bqIn1L + b2 * bqIn2L - a1 * bqOut1L - a2 * bqOut2L
-                    bqIn2L = bqIn1L; bqIn1L = l
-                    bqOut2L = bqOut1L; bqOut1L = yL
-                    l = yL
-
-                    val yR = b0 * r + b1 * bqIn1R + b2 * bqIn2R - a1 * bqOut1R - a2 * bqOut2R
-                    bqIn2R = bqIn1R; bqIn1R = r
-                    bqOut2R = bqOut1R; bqOut1R = yR
-                    r = yR
-                }
-
-                if (current.audioNormalizationEnabled) {
-                    val energy = (l * l + r * r) * 0.5f
-                    agcRmsSq = agcRmsSq * 0.999f + energy * 0.001f
-                    val rms = sqrt(agcRmsSq.coerceAtLeast(1e-6f))
-                    val targetAgc = (0.16f / rms).coerceIn(0.5f, 2.4f)
-                    agcGain = agcGain * 0.995f + targetAgc * 0.005f
-                    l *= agcGain
-                    r *= agcGain
-                }
-
-                if (trebleAmt > 0f) {
-                    val hl = l - prevLeftSample
-                    val hr = r - prevRightSample
-                    prevLeftSample = l
-                    prevRightSample = r
-                    l += hl * trebleAmt
-                    r += hr * trebleAmt
-                }
-
-                l = softLimit(l * gain * leftGain)
-                r = softLimit(r * gain * rightGain)
-
-                outputBuffer.putShort((l * 32767f).toInt().coerceIn(-32768, 32767).toShort())
-                outputBuffer.putShort((r * 32767f).toInt().coerceIn(-32768, 32767).toShort())
             }
-            while (inputBuffer.hasRemaining()) {
-                outputBuffer.put(inputBuffer.get())
-            }
-        } else {
-            while (inputBuffer.remaining() >= 2) {
-                var sample = inputBuffer.short / 32768f
+            1 -> {
+                while (inputBuffer.remaining() >= bytesPerSample) {
+                    var sample = readSample(inputBuffer, isFloat)
 
-                if (current.noiseReductionEnabled) {
-                    val out = hpfAlpha * (hpfPrevOutL + sample - hpfPrevInL)
-                    hpfPrevInL = sample
-                    hpfPrevOutL = out
-                    sample = out
+                    if (current.noiseReductionEnabled) {
+                        val out = hpfAlpha * (hpfPrevOutL + sample - hpfPrevInL)
+                        hpfPrevInL = sample
+                        hpfPrevOutL = out
+                        sample = out
 
-                    val level = abs(sample)
-                    gateEnvelope = if (level > gateEnvelope) {
-                        gateEnvelope * 0.85f + level * 0.15f
-                    } else {
-                        gateEnvelope * 0.995f + level * 0.005f
+                        val level = abs(sample)
+                        gateEnvelope = if (level > gateEnvelope) {
+                            gateEnvelope * 0.85f + level * 0.15f
+                        } else {
+                            gateEnvelope * 0.995f + level * 0.005f
+                        }
+                        if (gateEnvelope < 0.008f) {
+                            sample *= (gateEnvelope / 0.008f).coerceIn(0.15f, 1f)
+                        }
                     }
-                    if (gateEnvelope < 0.008f) {
-                        sample *= (gateEnvelope / 0.008f).coerceIn(0.15f, 1f)
+
+                    if (current.dialogueClarityEnabled) {
+                        val y = b0 * sample + b1 * bqIn1L + b2 * bqIn2L - a1 * bqOut1L - a2 * bqOut2L
+                        bqIn2L = bqIn1L; bqIn1L = sample
+                        bqOut2L = bqOut1L; bqOut1L = y
+                        sample = y
+                    }
+
+                    if (current.audioNormalizationEnabled) {
+                        val energy = sample * sample
+                        agcRmsSq = agcRmsSq * 0.999f + energy * 0.001f
+                        val rms = sqrt(agcRmsSq.coerceAtLeast(1e-6f))
+                        val targetAgc = (0.16f / rms).coerceIn(0.5f, 2.4f)
+                        agcGain = agcGain * 0.995f + targetAgc * 0.005f
+                        sample *= agcGain
+                    }
+
+                    if (trebleAmt > 0f) {
+                        val hp = sample - prevLeftSample
+                        prevLeftSample = sample
+                        sample += hp * trebleAmt
+                    }
+                    writeSample(outputBuffer, softLimit(sample * gain), isFloat)
+                }
+            }
+            else -> {
+                // Multi-channel surround (5.1 / 7.1): apply per-frame AGC + boost + soft limit
+                // cleanly across all channels without cross-corrupting L/R IIR biquad state.
+                val frameBytes = bytesPerSample * channels
+                while (inputBuffer.remaining() >= frameBytes) {
+                    var frameEnergy = 0f
+                    val frameStartPos = inputBuffer.position()
+                    if (current.audioNormalizationEnabled) {
+                        for (c in 0 until channels) {
+                            val s = readSample(inputBuffer, isFloat)
+                            frameEnergy += s * s
+                        }
+                        inputBuffer.position(frameStartPos)
+                        val meanEnergy = frameEnergy / channels.toFloat()
+                        agcRmsSq = agcRmsSq * 0.999f + meanEnergy * 0.001f
+                        val rms = sqrt(agcRmsSq.coerceAtLeast(1e-6f))
+                        val targetAgc = (0.16f / rms).coerceIn(0.5f, 2.4f)
+                        agcGain = agcGain * 0.995f + targetAgc * 0.005f
+                    }
+                    val totalGain = gain * (if (current.audioNormalizationEnabled) agcGain else 1f)
+                    for (c in 0 until channels) {
+                        var s = readSample(inputBuffer, isFloat) * totalGain
+                        if (c == 0) s *= leftGain else if (c == 1) s *= rightGain
+                        writeSample(outputBuffer, softLimit(s), isFloat)
                     }
                 }
-
-                if (current.dialogueClarityEnabled) {
-                    val y = b0 * sample + b1 * bqIn1L + b2 * bqIn2L - a1 * bqOut1L - a2 * bqOut2L
-                    bqIn2L = bqIn1L; bqIn1L = sample
-                    bqOut2L = bqOut1L; bqOut1L = y
-                    sample = y
-                }
-
-                if (current.audioNormalizationEnabled) {
-                    val energy = sample * sample
-                    agcRmsSq = agcRmsSq * 0.999f + energy * 0.001f
-                    val rms = sqrt(agcRmsSq.coerceAtLeast(1e-6f))
-                    val targetAgc = (0.16f / rms).coerceIn(0.5f, 2.4f)
-                    agcGain = agcGain * 0.995f + targetAgc * 0.005f
-                    sample *= agcGain
-                }
-
-                if (trebleAmt > 0f) {
-                    val hp = sample - prevLeftSample
-                    prevLeftSample = sample
-                    sample += hp * trebleAmt
-                }
-                sample = softLimit(sample * gain)
-                outputBuffer.putShort((sample * 32767f).toInt().coerceIn(-32768, 32767).toShort())
-            }
-            while (inputBuffer.hasRemaining()) {
-                outputBuffer.put(inputBuffer.get())
             }
         }
 
+        while (inputBuffer.hasRemaining()) {
+            outputBuffer.put(inputBuffer.get())
+        }
         outputBuffer.flip()
+    }
+
+    private fun readSample(buffer: ByteBuffer, isFloat: Boolean): Float {
+        return if (isFloat) {
+            buffer.float.let { if (it.isFinite()) it else 0f }
+        } else {
+            buffer.short / 32768f
+        }
+    }
+
+    private fun writeSample(buffer: ByteBuffer, sample: Float, isFloat: Boolean) {
+        if (isFloat) {
+            buffer.putFloat(sample.coerceIn(-1f, 1f))
+        } else {
+            buffer.putShort((sample * 32767f).toInt().coerceIn(-32768, 32767).toShort())
+        }
     }
 
     /**

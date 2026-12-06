@@ -57,6 +57,13 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (!Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+            viewModel.playbackController.ensureConnected()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         viewModel.checkAppLockOnForeground()

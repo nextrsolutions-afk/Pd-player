@@ -227,4 +227,42 @@ class PdPlayerControllerTest {
 
         controller.release()
     }
+
+    @Test
+    fun `PdPlayerController windows oversized queues cleanly and falls back to local ExoPlayer if external provider fails`(): Unit = runBlocking {
+        val largeQueue = (0 until 250).map { idx ->
+            PdMediaItem(
+                id = idx.toLong(),
+                uri = Uri.parse("https://example.com/track_$idx.mp3"),
+                title = "Track $idx",
+                mediaType = PdMediaType.AUDIO,
+                durationMs = 180_000L
+            )
+        }
+        val (sliced, mappedIdx) = PdPlayerController.windowQueueForIpc(largeQueue, startIdx = 175)
+        assertEquals(PdPlayerController.MAX_BINDER_SAFE_QUEUE, sliced.size)
+        assertEquals(largeQueue[175].uri, sliced[mappedIdx].uri)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val controller = PdPlayerController(
+            context = context,
+            externalPlayerProvider = { throw IllegalStateException("Simulated service bind timeout") }
+        )
+        val audioItem = largeQueue[175]
+        controller.playMedia(audioItem, largeQueue)
+        repeat(20) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            if (controller.activePlayerFlow.value != null) return@repeat
+            kotlinx.coroutines.delay(25)
+        }
+        assertTrue(controller.activePlayerFlow.value != null)
+        assertNull(controller.state.value.error)
+        assertEquals(PdPlaybackLifecycleState.PREPARING, controller.state.value.lifecycleState.let {
+            if (it == PdPlaybackLifecycleState.BUFFERING || it == PdPlaybackLifecycleState.READY) {
+                PdPlaybackLifecycleState.PREPARING
+            } else it
+        })
+
+        controller.release()
+    }
 }

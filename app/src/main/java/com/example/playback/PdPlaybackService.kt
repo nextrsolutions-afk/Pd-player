@@ -8,15 +8,14 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -45,7 +44,9 @@ class PdPlaybackService : MediaSessionService() {
         super.onCreate()
         val app = application as PdPlayerApplication
 
-        val dataSourceFactory = buildCompositeDataSourceFactory(app)
+        val dataSourceFactory = app.container.createMediaDataSourceFactory()
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
         val renderersFactory = PdRenderersFactory(
             context = this,
             decoderModeProvider = { app.container.activeDecoderMode },
@@ -53,19 +54,32 @@ class PdPlaybackService : MediaSessionService() {
             preferHardwareOnAuto = { app.container.batterySaverMode }
         )
 
+        val trackSelector = DefaultTrackSelector(this).apply {
+            parameters = buildUponParameters()
+                .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+                .setMaxVideoBitrate(Int.MAX_VALUE)
+                .setExceedVideoConstraintsIfNecessary(true)
+                .setExceedAudioConstraintsIfNecessary(true)
+                .setExceedRendererCapabilitiesIfNecessary(true)
+                .build()
+        }
+
         val lowMem = app.container.lowMemoryMode
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                if (lowMem) 8_000 else 15_000,
-                if (lowMem) 20_000 else 50_000,
-                1_500,
-                3_000
+                if (lowMem) 6_000 else 10_000,
+                if (lowMem) 18_000 else 32_000,
+                500,
+                1_000
             )
+            .setTargetBufferBytes(if (lowMem) 24 * 1024 * 1024 else 64 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .setBackBuffer(if (lowMem) 5_000 else 10_000, true)
             .build()
 
         val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setTrackSelector(trackSelector)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory))
             .setLoadControl(loadControl)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -99,7 +113,8 @@ class PdPlaybackService : MediaSessionService() {
             }
 
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
-                val scheme = mediaItem?.localConfiguration?.uri?.scheme?.lowercase()
+                val uri = mediaItem?.localConfiguration?.uri
+                val scheme = uri?.scheme?.lowercase()
                 if (scheme == VaultEncryptedDataSource.SCHEME &&
                     !app.container.privacyVaultManager.isVaultUnlocked.value
                 ) {
@@ -109,6 +124,16 @@ class PdPlaybackService : MediaSessionService() {
                 }
                 val isNetwork = scheme == "http" || scheme == "https" || scheme == "rtsp"
                 exoPlayer.setWakeMode(if (isNetwork) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
+
+                val isAudio = mediaItem?.mediaMetadata?.extras?.getBoolean("pd_is_audio") == true ||
+                    uri?.path?.contains("/audio/") == true
+                exoPlayer.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setContentType(if (isAudio) C.AUDIO_CONTENT_TYPE_MUSIC else C.AUDIO_CONTENT_TYPE_MOVIE)
+                        .setUsage(C.USAGE_MEDIA)
+                        .build(),
+                    true
+                )
             }
         })
 
@@ -220,25 +245,6 @@ class PdPlaybackService : MediaSessionService() {
         }
     }
 
-    private fun buildCompositeDataSourceFactory(app: PdPlayerApplication): DataSource.Factory {
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("PDPlayer/1.0 (Android)")
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(15_000)
-        val defaultFactory = DefaultDataSource.Factory(this, httpFactory)
-        val vaultFactory = VaultEncryptedDataSource.Factory(
-            vaultDir = app.container.privacyVaultManager.vaultDir,
-            privateMediaDao = app.container.database.privateMediaDao(),
-            keyProvider = app.container.privacyVaultManager.keyProvider,
-            isVaultUnlocked = { app.container.privacyVaultManager.isVaultUnlocked.value }
-        )
-
-        return DataSource.Factory {
-            RoutingDataSource(defaultFactory.createDataSource(), vaultFactory.createDataSource())
-        }
-    }
-
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -260,34 +266,6 @@ class PdPlaybackService : MediaSessionService() {
         mediaSession = null
         player = null
         super.onDestroy()
-    }
-
-    private class RoutingDataSource(
-        private val defaultDs: DataSource,
-        private val vaultDs: DataSource
-    ) : DataSource {
-        private var active: DataSource? = null
-
-        override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
-            defaultDs.addTransferListener(transferListener)
-            vaultDs.addTransferListener(transferListener)
-        }
-
-        override fun open(dataSpec: androidx.media3.datasource.DataSpec): Long {
-            val target = if (dataSpec.uri.scheme == VaultEncryptedDataSource.SCHEME) vaultDs else defaultDs
-            active = target
-            return target.open(dataSpec)
-        }
-
-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
-            active?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
-
-        override fun getUri(): android.net.Uri? = active?.uri
-
-        override fun close() {
-            active?.close()
-            active = null
-        }
     }
 
     companion object {

@@ -84,7 +84,8 @@ import androidx.compose.ui.unit.dp
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import coil.request.videoFrameMillis
+import coil.request.videoFramePercent
+import coil.size.Precision
 import com.example.domain.model.PersonalFileCategory
 import com.example.domain.model.PersonalFileItem
 import com.example.domain.model.PersonalFolderEntry
@@ -731,7 +732,16 @@ private fun PersonalFileThumb(
     when (item.category) {
         PersonalFileCategory.PHOTOS -> {
             AsyncImage(
-                model = ImageRequest.Builder(context).data(item.uri).size(320).build(),
+                model = remember(item.uri, item.lastModifiedMs) {
+                    ImageRequest.Builder(context)
+                        .data(item.uri)
+                        .memoryCacheKey("file_photo_${item.uri}_${item.lastModifiedMs}")
+                        .diskCacheKey("file_photo_${item.uri}_${item.lastModifiedMs}")
+                        .allowRgb565(true)
+                        .precision(Precision.INEXACT)
+                        .size(280)
+                        .build()
+                },
                 imageLoader = imageLoader,
                 contentDescription = item.displayName,
                 contentScale = ContentScale.Crop,
@@ -740,7 +750,17 @@ private fun PersonalFileThumb(
         }
         PersonalFileCategory.VIDEOS -> {
             AsyncImage(
-                model = ImageRequest.Builder(context).data(item.uri).videoFrameMillis(1500L).size(320).build(),
+                model = remember(item.uri, item.lastModifiedMs) {
+                    ImageRequest.Builder(context)
+                        .data(item.uri)
+                        .memoryCacheKey("file_vid_${item.uri}_${item.lastModifiedMs}")
+                        .diskCacheKey("file_vid_${item.uri}_${item.lastModifiedMs}")
+                        .allowRgb565(true)
+                        .precision(Precision.INEXACT)
+                        .videoFramePercent(0.05)
+                        .size(280)
+                        .build()
+                },
                 imageLoader = imageLoader,
                 contentDescription = item.displayName,
                 contentScale = ContentScale.Crop,

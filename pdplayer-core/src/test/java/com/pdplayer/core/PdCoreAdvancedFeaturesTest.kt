@@ -3,8 +3,14 @@ package com.pdplayer.core
 import android.content.Context
 import android.net.Uri
 import android.os.Looper
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.util.UnstableApi
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -181,6 +187,47 @@ class PdCoreAdvancedFeaturesTest {
         assertFalse(mediaItem.mediaMetadata.title?.toString()?.contains("TopSecret") == true)
 
         controller.release()
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun `PdBalanceAndBoostAudioProcessor supports PCM_FLOAT, 6ch surround, and bypasses unsupported formats without throwing`() {
+        val processor = PdBalanceAndBoostAudioProcessor()
+        processor.updateConfig(PdAudioFxConfig(volumeBoostPercent = 25, dialogueClarityEnabled = true))
+
+        // 1. PCM_FLOAT stereo configures cleanly and processes samples
+        val floatFormat = AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT)
+        val outFloatFmt = processor.configure(floatFormat)
+        assertEquals(C.ENCODING_PCM_FLOAT, outFloatFmt.encoding)
+        processor.flush()
+        assertTrue(processor.isActive)
+
+        val inFloatBuf = ByteBuffer.allocateDirect(16).order(ByteOrder.LITTLE_ENDIAN)
+        inFloatBuf.putFloat(0.25f).putFloat(-0.25f).putFloat(0.5f).putFloat(-0.5f)
+        inFloatBuf.flip()
+        processor.queueInput(inFloatBuf)
+        val outFloatBuf = processor.output
+        assertEquals(16, outFloatBuf.remaining())
+
+        // 2. Unsupported 24-bit PCM returns NOT_SET (inactive passthrough) instead of throwing
+        val hiResFormat = AudioProcessor.AudioFormat(96_000, 2, C.ENCODING_PCM_24BIT)
+        val outHiRes = processor.configure(hiResFormat)
+        assertEquals(AudioProcessor.AudioFormat.NOT_SET, outHiRes)
+        processor.flush()
+        assertFalse(processor.isActive)
+
+        // 3. 6-channel (5.1) PCM_16BIT configures cleanly and preserves frame count
+        val surroundFormat = AudioProcessor.AudioFormat(48_000, 6, C.ENCODING_PCM_16BIT)
+        val outSurround = processor.configure(surroundFormat)
+        assertEquals(6, outSurround.channelCount)
+        processor.flush()
+        assertTrue(processor.isActive)
+
+        val inSurround = ByteBuffer.allocateDirect(24).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(12) { idx -> inSurround.putShort(((idx - 5) * 400).toShort()) }
+        inSurround.flip()
+        processor.queueInput(inSurround)
+        assertEquals(24, processor.output.remaining())
     }
 
     private fun rmsOf(samples: ShortArray): Double {
