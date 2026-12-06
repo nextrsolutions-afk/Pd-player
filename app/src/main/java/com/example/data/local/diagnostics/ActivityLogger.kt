@@ -64,7 +64,7 @@ class ActivityLogger(
         )
 
         fun sanitizeDetails(raw: String, maxLen: Int = 220): String {
-            var sanitized = raw.trim()
+            var sanitized = raw.replace(Regex("[\\u0000-\\u001F\\u007F]"), " ").trim()
             if (sanitized.contains("pdvault://", ignoreCase = true) || sanitized.contains("private_vault", ignoreCase = true)) {
                 sanitized = sanitized.replace(Regex("""pdvault://\S+"""), "pdvault://[redacted]")
             }

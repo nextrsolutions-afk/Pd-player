@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.BookmarkRemove
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -117,6 +118,7 @@ fun FilesScreen(
     onRenameFile: (PersonalFileItem, String) -> Unit,
     onCopyFile: (PersonalFileItem) -> Unit,
     onDeleteFile: (PersonalFileItem) -> Unit,
+    onRemoveBookmark: (PersonalFileItem) -> Unit = {},
     onToggleFavorite: (PersonalFileItem) -> Unit
 ) {
     val accents = LocalPdAccents.current
@@ -451,14 +453,29 @@ fun FilesScreen(
                         actionFile = null
                     }
                 )
-                ListItem(
-                    headlineContent = { Text("Delete / Remove", color = MaterialTheme.colorScheme.error) },
-                    leadingContent = { Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                    modifier = Modifier.clickable {
-                        deleteConfirmTarget = file
-                        actionFile = null
-                    }
-                )
+                if (file.origin == com.example.domain.model.FileOrigin.SAF_DOCUMENT ||
+                    file.origin == com.example.domain.model.FileOrigin.PHOTO_PICKER
+                ) {
+                    ListItem(
+                        headlineContent = { Text("Remove Bookmark") },
+                        supportingContent = { Text("Removes shortcut from Personal Files without deleting source") },
+                        leadingContent = { Icon(Icons.Default.BookmarkRemove, contentDescription = null) },
+                        modifier = Modifier.clickable {
+                            onRemoveBookmark(file)
+                            actionFile = null
+                        }
+                    )
+                }
+                if (file.origin != com.example.domain.model.FileOrigin.PHOTO_PICKER) {
+                    ListItem(
+                        headlineContent = { Text("Delete / Remove", color = MaterialTheme.colorScheme.error) },
+                        leadingContent = { Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                        modifier = Modifier.clickable {
+                            deleteConfirmTarget = file
+                            actionFile = null
+                        }
+                    )
+                }
             }
         }
     }

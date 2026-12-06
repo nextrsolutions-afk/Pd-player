@@ -536,8 +536,11 @@ class PersonalFileManager(
                 if (!exists()) mkdirs()
             }
             val source = File(item.uri.path!!)
-            val safeName = item.displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val safeName = FileOperationsManager.sanitizeShareFileName(item.displayName)
             val staged = File(sharedDir, safeName)
+            require(staged.canonicalPath.startsWith(sharedDir.canonicalPath + File.separator)) {
+                "Invalid share staging path"
+            }
             if (source.canonicalPath != staged.canonicalPath && source.exists()) {
                 source.inputStream().use { inp -> staged.outputStream().use { out -> inp.copyTo(out, 64 * 1024) } }
             }

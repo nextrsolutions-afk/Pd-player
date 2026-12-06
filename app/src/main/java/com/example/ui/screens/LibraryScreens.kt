@@ -79,7 +79,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.ImageLoader
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.local.db.FavoriteEntity
 import com.example.data.local.db.PlaybackHistoryEntity
@@ -87,6 +90,7 @@ import com.example.domain.model.DuplicateGroup
 import com.example.domain.model.FolderModel
 import com.example.domain.model.MediaCategory
 import com.example.domain.model.MediaItemModel
+import com.example.domain.model.PersonalFileItem
 import com.example.domain.model.PlayerPreferences
 import com.example.domain.model.SortField
 import com.example.domain.model.SortOrder
@@ -125,9 +129,11 @@ fun HomeScreen(
     onNavigateEqualizer: () -> Unit,
     onNavigateTrash: () -> Unit,
     onNavigateFavorites: () -> Unit,
-    onNavigateFiles: () -> Unit = {}
+    onNavigateFiles: () -> Unit = {},
+    pickedPhotos: List<PersonalFileItem> = emptyList()
 ) {
     val accents = LocalPdAccents.current
+    var previewPhoto by remember { mutableStateOf<PersonalFileItem?>(null) }
     val allLocalMedia = remember(videos, audios) { videos + audios }
     val primaryVisualMedia = remember(videos, audios) {
         if (videos.isNotEmpty()) videos else audios
@@ -219,7 +225,7 @@ fun HomeScreen(
             }
         }
 
-        if (!hasPermission && videos.isEmpty() && audios.isEmpty()) {
+        if (!hasPermission && videos.isEmpty() && audios.isEmpty() && pickedPhotos.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 PermissionOrEmptyCard(
                     hasPermission = false,
@@ -351,6 +357,26 @@ fun HomeScreen(
             }
         }
 
+        if (pickedPhotos.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                SectionHeader(
+                    title = "Images (${pickedPhotos.size})",
+                    actionLabel = "Files",
+                    onAction = onNavigateFiles
+                )
+            }
+            items(
+                items = pickedPhotos.take(12),
+                key = { "home_photo_${it.uri}" }
+            ) { photo ->
+                HomePhotoGridTile(
+                    photo = photo,
+                    imageLoader = imageLoader,
+                    onClick = { previewPhoto = photo }
+                )
+            }
+        }
+
         // Favorites (compact chips below gallery if present)
         if (favorites.isNotEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -428,6 +454,70 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    previewPhoto?.let { photo ->
+        Dialog(
+            onDismissRequest = { previewPhoto = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.94f))
+                    .clickable { previewPhoto = null }
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                AsyncImage(
+                    model = photo.uri,
+                    imageLoader = imageLoader,
+                    contentDescription = photo.title,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+                IconButton(
+                    onClick = { previewPhoto = null },
+                    modifier = Modifier.align(Alignment.TopEnd)
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomePhotoGridTile(
+    photo: PersonalFileItem,
+    imageLoader: ImageLoader,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+    ) {
+        AsyncImage(
+            model = photo.uri,
+            imageLoader = imageLoader,
+            contentDescription = photo.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(112.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        )
+        Text(
+            text = photo.title,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+        )
     }
 }
 

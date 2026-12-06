@@ -557,4 +557,38 @@ class PersonalManagerAndBackupTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("privacy_center_screen").assertIsDisplayed()
     }
+
+    @Test
+    fun `AppBackupManager rejects corrupt salt-iv sizes and out-of-range PBKDF2 iteration headers`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, PdPlayerDatabase::class.java).allowMainThreadQueries().build()
+        val prefs = PreferencesRepository(context)
+        val logger = ActivityLogger(db.activityLogDao())
+        val vault = PrivacyVaultManager(context, db.privateMediaDao(), prefs, testKeyProvider())
+        val backupMgr = AppBackupManager(context, db, prefs, vault, logger)
+
+        // Malformed header with tiny iteration count (CPU downgrade / invalid KDF PoC)
+        val lowIterBackup = File(context.cacheDir, "poc_low_iter.pdbak").apply {
+            writeText(
+                "PDBK_V1\n" +
+                    """{"formatVersion":1,"iterations":5,"saltHex":"00112233445566778899aabbccddeeff","ivHex":"00112233445566778899aabb","payloadSha256":"00","createdAtMs":1,"appVersion":"1.0","includesVault":false,"itemCountSummary":"0"}""" +
+                    "\nAAAA"
+            )
+        }
+        assertTrue(backupMgr.verifyAndPreviewBackup(Uri.fromFile(lowIterBackup), "StrongPass#123").isFailure)
+        lowIterBackup.delete()
+
+        // Malformed header with truncated IV length
+        val badIvBackup = File(context.cacheDir, "poc_bad_iv.pdbak").apply {
+            writeText(
+                "PDBK_V1\n" +
+                    """{"formatVersion":1,"iterations":10000,"saltHex":"00112233445566778899aabbccddeeff","ivHex":"0011","payloadSha256":"00","createdAtMs":1,"appVersion":"1.0","includesVault":false,"itemCountSummary":"0"}""" +
+                    "\nAAAA"
+            )
+        }
+        assertTrue(backupMgr.verifyAndPreviewBackup(Uri.fromFile(badIvBackup), "StrongPass#123").isFailure)
+        badIvBackup.delete()
+
+        db.close()
+    }
 }

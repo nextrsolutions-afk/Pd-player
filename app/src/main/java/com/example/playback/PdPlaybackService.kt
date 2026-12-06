@@ -94,6 +94,10 @@ class PdPlaybackService : MediaSessionService() {
                     !app.container.autoPlayNext && repeatMode != Player.REPEAT_MODE_ONE
             }
 
+            override fun onRenderedFirstFrame() {
+                app.container.notifyRenderedFirstFrame()
+            }
+
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                 val scheme = mediaItem?.localConfiguration?.uri?.scheme?.lowercase()
                 if (scheme == VaultEncryptedDataSource.SCHEME &&
@@ -109,6 +113,14 @@ class PdPlaybackService : MediaSessionService() {
         })
 
         exoPlayer.addAnalyticsListener(object : AnalyticsListener {
+            override fun onRenderedFirstFrame(
+                eventTime: AnalyticsListener.EventTime,
+                output: Any,
+                renderTimeMs: Long
+            ) {
+                app.container.notifyRenderedFirstFrame()
+            }
+
             override fun onVideoDecoderInitialized(
                 eventTime: AnalyticsListener.EventTime,
                 decoderName: String,
@@ -195,12 +207,7 @@ class PdPlaybackService : MediaSessionService() {
         app.container.activeServicePlayer = exoPlayer
 
         serviceScope.launch {
-            var initializedDecoder = false
             app.container.preferencesRepository.preferencesFlow.collect { updatedPrefs ->
-                if (!initializedDecoder) {
-                    app.container.activeDecoderMode = updatedPrefs.decoderMode
-                    initializedDecoder = true
-                }
                 app.container.autoPlayNext = updatedPrefs.autoPlayNext
                 app.container.batterySaverMode = updatedPrefs.batterySaverMode
                 app.container.lowMemoryMode = updatedPrefs.lowMemoryMode

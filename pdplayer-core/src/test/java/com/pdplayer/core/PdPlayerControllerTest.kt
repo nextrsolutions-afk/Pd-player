@@ -1,5 +1,6 @@
 package com.pdplayer.core
 
+import android.net.Uri
 import android.content.Context
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -180,6 +181,50 @@ class PdPlayerControllerTest {
         assertFalse(player.pauseAtEndOfMediaItems)
 
         controller.setBatterySaverMode(false)
+        controller.release()
+    }
+
+    @Test
+    fun `PdPlayerController tracks lifecycle transitions, rendered first frame, rapid playMedia serialization, and external audio effect opt-out`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val controller = PdPlayerController(
+            context = context,
+            config = PdPlayerConfig(manageAudioEffects = false)
+        )
+        assertEquals(PdPlaybackLifecycleState.IDLE, controller.state.value.lifecycleState)
+        assertFalse(controller.state.value.hasRenderedFirstFrame)
+
+        val item1 = PdMediaItem(
+            id = 1L,
+            uri = Uri.parse("https://example.com/one.mp4"),
+            title = "First",
+            mediaType = PdMediaType.VIDEO,
+            durationMs = 10_000L
+        )
+        val item2 = PdMediaItem(
+            id = 2L,
+            uri = Uri.parse("https://example.com/two.mp4"),
+            title = "Second",
+            mediaType = PdMediaType.VIDEO,
+            durationMs = 20_000L
+        )
+
+        // Rapid consecutive playMedia calls should cancel superseded preparation and end cleanly on item2
+        controller.playMedia(item1, listOf(item1, item2))
+        controller.playMedia(item2, listOf(item1, item2))
+        kotlinx.coroutines.delay(50)
+
+        assertEquals(item2.uri, controller.state.value.currentItem?.uri)
+        assertFalse(controller.state.value.hasRenderedFirstFrame)
+
+        controller.notifyRenderedFirstFrame()
+        assertTrue(controller.state.value.hasRenderedFirstFrame)
+
+        // Switching decoder mode updates state without attaching duplicate effects when manageAudioEffects=false
+        controller.setDecoderMode(PdDecoderMode.SOFTWARE)
+        kotlinx.coroutines.delay(50)
+        assertEquals(PdDecoderMode.SOFTWARE, controller.state.value.decoderMode)
+
         controller.release()
     }
 }

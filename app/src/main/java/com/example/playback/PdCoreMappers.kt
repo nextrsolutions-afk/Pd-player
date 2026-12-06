@@ -18,6 +18,7 @@ import com.pdplayer.core.PdDecoderTelemetry
 import com.pdplayer.core.PdGestureConfig
 import com.pdplayer.core.PdMediaItem
 import com.pdplayer.core.PdMediaType
+import com.pdplayer.core.PdPlaybackLifecycleState
 import com.pdplayer.core.PdPlaybackState
 import com.pdplayer.core.PdPlaybackUiConfig
 import com.pdplayer.core.PdPlayerError
@@ -247,7 +248,9 @@ fun PlaybackUiState.toCore(): PdPlaybackState = PdPlaybackState(
     abRepeatStartMs = abRepeatStartMs,
     abRepeatEndMs = abRepeatEndMs,
     sleepTimerRemainingSec = sleepTimerRemainingSec,
-    error = errorMessage?.let { PdPlayerError.UnexpectedError(it) }
+    error = errorMessage?.let { PdPlayerError.UnexpectedError(it) },
+    lifecycleState = lifecycleState,
+    hasRenderedFirstFrame = hasRenderedFirstFrame
 )
 
 fun PdPlaybackState.toApp(
@@ -283,7 +286,9 @@ fun PdPlaybackState.toApp(
     abRepeatStartMs = abRepeatStartMs,
     abRepeatEndMs = abRepeatEndMs,
     sleepTimerRemainingSec = sleepTimerRemainingSec,
-    errorMessage = errorMessage
+    errorMessage = errorMessage,
+    lifecycleState = lifecycleState,
+    hasRenderedFirstFrame = hasRenderedFirstFrame
 )
 
 fun DecoderTelemetry.toCore(): PdDecoderTelemetry = PdDecoderTelemetry(

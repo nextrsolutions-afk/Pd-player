@@ -21,6 +21,7 @@ import com.example.domain.model.PlaybackTrackInfo
 import com.example.domain.model.RepeatModeOption
 import com.google.common.util.concurrent.ListenableFuture
 import com.pdplayer.core.PdMediaItem
+import com.pdplayer.core.PdPlaybackLifecycleState
 import com.pdplayer.core.PdPlayerConfig
 import com.pdplayer.core.PdPlayerController
 import com.pdplayer.core.PdPlayerEvent
@@ -28,14 +29,17 @@ import com.pdplayer.core.PdSubtitleCueItem
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
@@ -70,7 +74,9 @@ data class PlaybackUiState(
     val abRepeatStartMs: Long? = null,
     val abRepeatEndMs: Long? = null,
     val sleepTimerRemainingSec: Int? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val lifecycleState: PdPlaybackLifecycleState = PdPlaybackLifecycleState.IDLE,
+    val hasRenderedFirstFrame: Boolean = false
 )
 
 /**
@@ -87,6 +93,8 @@ class PlaybackController(
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
     private var connectionDeferred: CompletableDeferred<MediaController>? = null
+    private var preparePlayJob: Job? = null
+    private var isReleased = false
 
     private val itemsByUri = ConcurrentHashMap<String, MediaItemModel>()
 
@@ -97,7 +105,8 @@ class PlaybackController(
             userAgent = "PDPlayer/1.0 (Android)",
             lowMemoryMode = container.lowMemoryMode,
             autoPlayNext = container.autoPlayNext,
-            batterySaverMode = container.batterySaverMode
+            batterySaverMode = container.batterySaverMode,
+            manageAudioEffects = false
         ),
         externalPlayerProvider = { awaitConnectedMediaController() },
         onSetExactSeekMode = { exact ->
@@ -158,33 +167,73 @@ class PlaybackController(
     }
 
     fun ensureConnected() {
-        if (mediaController != null || controllerFuture != null) return
+        if (isReleased) return
+        val existing = mediaController
+        if (existing != null) {
+            if (existing.isConnected) return
+            mediaController = null
+            coreController.detachExternalPlayerIfSame(existing)
+        }
+        if (controllerFuture != null) return
+
         val deferred = CompletableDeferred<MediaController>()
         connectionDeferred = deferred
         val sessionToken = SessionToken(context, ComponentName(context, PdPlaybackService::class.java))
-        val future = MediaController.Builder(context, sessionToken).buildAsync()
+        val future = MediaController.Builder(context, sessionToken)
+            .setListener(object : MediaController.Listener {
+                override fun onDisconnected(controller: MediaController) {
+                    if (mediaController === controller) {
+                        mediaController = null
+                    }
+                    controllerFuture = null
+                    connectionDeferred = null
+                    coreController.detachExternalPlayerIfSame(controller)
+                }
+            })
+            .buildAsync()
         controllerFuture = future
         future.addListener({
             runCatching {
                 val controller = future.get()
+                if (isReleased) {
+                    controller.release()
+                    deferred.cancel()
+                    return@runCatching
+                }
                 mediaController = controller
                 coreController.attachExternalPlayer(controller)
                 deferred.complete(controller)
             }.onFailure { err ->
-                controllerFuture = null
-                connectionDeferred = null
+                if (controllerFuture === future) controllerFuture = null
+                if (connectionDeferred === deferred) connectionDeferred = null
                 deferred.completeExceptionally(err)
             }
         }, ContextCompat.getMainExecutor(context))
     }
 
     private suspend fun awaitConnectedMediaController(): MediaController {
-        mediaController?.let { return it }
+        val current = mediaController
+        if (current != null && current.isConnected) return current
         ensureConnected()
         val deferred = connectionDeferred ?: CompletableDeferred<MediaController>().also {
             connectionDeferred = it
         }
-        return deferred.await()
+        return try {
+            withTimeout(6_000L) {
+                deferred.await()
+            }
+        } catch (t: Throwable) {
+            if (mediaController?.isConnected != true) {
+                controllerFuture?.let { MediaController.releaseFuture(it) }
+                controllerFuture = null
+                connectionDeferred = null
+                mediaController = null
+            }
+            if (t is kotlinx.coroutines.TimeoutCancellationException) {
+                throw IllegalStateException("Playback service connection timed out", t)
+            }
+            throw t
+        }
     }
 
     fun playMedia(
@@ -192,12 +241,11 @@ class PlaybackController(
         queue: List<MediaItemModel> = listOf(item),
         audioOnly: Boolean = item.mediaType == MediaType.AUDIO
     ) {
-        itemsByUri.clear()
-        queue.forEach { itemsByUri[it.uri.toString()] = it }
-        itemsByUri[item.uri.toString()] = item
+        if (isReleased) return
+        preparePlayJob?.cancel()
         lastSavedPositionTick = 0L
 
-        scope.launch {
+        preparePlayJob = scope.launch {
             val prepared = withContext(Dispatchers.IO) {
                 val prefs = container.preferencesRepository.preferencesFlow.first()
                 val savedSettings = container.mediaRepository.getVideoSettings(item.uri.toString())
@@ -215,8 +263,6 @@ class PlaybackController(
                 } ?: prefs.decoderMode
                 val effectiveDelay = savedSettings?.subtitleDelayMs ?: prefs.subtitles.defaultDelayMs
                 val effectiveRotation = savedSettings?.rotationDegrees ?: 0
-
-                container.activeDecoderMode = effectiveDecoder
 
                 var extSubUri: Uri? = savedSettings?.externalSubtitleUri?.let { Uri.parse(it) }
                 if (extSubUri == null && !audioOnly && prefs.subtitles.autoDetectExternalSubtitles) {
@@ -236,7 +282,14 @@ class PlaybackController(
                     batterySaverMode = prefs.batterySaverMode
                 )
             }
+            if (!isActive || isReleased) return@launch
 
+            itemsByUri.clear()
+            queue.forEach { itemsByUri[it.uri.toString()] = it }
+            itemsByUri[item.uri.toString()] = item
+
+            container.hasExplicitDecoderOverride = true
+            container.activeDecoderMode = prepared.effectiveDecoder
             coreController.setAutoPlayNext(prepared.autoPlayNext)
             coreController.setBatterySaverMode(prepared.batterySaverMode)
             coreController.playMedia(
@@ -318,6 +371,7 @@ class PlaybackController(
     fun toggleAudioOnlyMode() = coreController.toggleAudioOnlyMode()
 
     fun setDecoderMode(mode: DecoderMode) {
+        container.hasExplicitDecoderOverride = true
         container.activeDecoderMode = mode
         container.resetVideoDecoderTelemetrySwitching()
         coreController.setDecoderMode(mode.toCore())
@@ -439,6 +493,9 @@ class PlaybackController(
     fun clearError() = coreController.clearError()
 
     fun release() {
+        isReleased = true
+        preparePlayJob?.cancel()
+        preparePlayJob = null
         coreController.release()
         connectionDeferred?.cancel()
         connectionDeferred = null

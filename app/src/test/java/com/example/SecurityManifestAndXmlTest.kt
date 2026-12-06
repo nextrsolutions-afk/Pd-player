@@ -159,6 +159,18 @@ class SecurityManifestAndXmlTest {
 
         src.delete()
         File(context.cacheDir, "shared_media/share_src_clip.mp4").delete()
+
+        // Verify traversal displayName is confined inside shared_media
+        val travSrc = File(context.cacheDir, "trav_src.mp4").apply { writeBytes(byteArrayOf(5, 6)) }
+        val travItem = pubItem.copy(uri = Uri.fromFile(travSrc), displayName = "../../..//evil..mp4", absolutePath = travSrc.absolutePath)
+        val travIntent = fileOps.buildShareIntent(travItem)
+        val travUri = androidx.core.content.IntentCompat.getParcelableExtra(
+            travIntent,
+            android.content.Intent.EXTRA_STREAM,
+            Uri::class.java
+        )!!
+        assertFalse(travUri.toString().contains(".."))
+        travSrc.delete()
         db.close()
     }
 }

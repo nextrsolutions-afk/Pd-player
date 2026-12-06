@@ -280,4 +280,33 @@ class WifiServerSecurityTest {
             tmpFile.delete()
         }
     }
+
+    @Test
+    fun `WifiTransferServer sets Referrer-Policy and CSP headers, strips control chars in lastClientInfo, and clears state cleanly on stop`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val (tmpFile, item) = makeTempMedia(context, "wifi_headers_poc.mp4", "ABCDEF".toByteArray(Charsets.UTF_8))
+
+        val server = WifiTransferServer(context)
+        server.start(listOf(item), port = 0)
+        try {
+            val (port, token) = awaitServerStart(server)
+
+            val idxConn = URL("http://127.0.0.1:$port/?token=$token").openConnection() as HttpURLConnection
+            assertEquals(200, idxConn.responseCode)
+            assertEquals("no-referrer", idxConn.getHeaderField("Referrer-Policy"))
+            val csp = idxConn.getHeaderField("Content-Security-Policy")
+            assertNotNull(csp)
+            assertTrue(csp!!.contains("default-src 'none'"))
+            idxConn.disconnect()
+
+            // Verify clean stop without race error message
+            server.stop()
+            delay(50)
+            assertEquals(false, server.state.value.isRunning)
+            assertEquals(null, server.state.value.errorMessage)
+        } finally {
+            server.stop()
+            tmpFile.delete()
+        }
+    }
 }

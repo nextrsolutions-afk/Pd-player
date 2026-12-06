@@ -64,3 +64,22 @@
 - **Separate Portable Vault Export (`.pdvaultbak` / `PDVB_V1`)**: Opt-in only when the Private Vault is already unlocked; re-encrypts vault content under an explicit passphrase and rejects cross-type import with `.pdbak`. Standard `restoreBackup()` captures a pre-restore safety snapshot and executes Room updates inside `database.withTransaction` with deterministic rollback on error.
 - **Least-Privilege Local File Access**: Uses Android's zero-permission `PickMultipleVisualMedia`, `OpenMultipleDocuments`, and `OpenDocumentTree` alongside existing media permissions (`READ_MEDIA_VIDEO`/`READ_MEDIA_AUDIO`). Broad permissions such as `READ_MEDIA_IMAGES` and `MANAGE_EXTERNAL_STORAGE` are intentionally omitted.
 - **Cloud Accounts Opted Out**: Google Drive & Google Photos OAuth were explicitly declined by the user; no Google Sign-In/Drive/Photos APIs, tokens, or simulated cloud accounts exist. `PrivacyCenterScreen` discloses `"Google Drive & Google Photos: Disabled (Opted Out)"`.
+
+---
+
+# Security Summary
+
+- **External Intent URI Gate**: `PdPlayerViewModel.isSafeExternalPlayableUri()` validates incoming external `ACTION_VIEW` URIs before resolution or playback, rejecting `pdvault://` URIs, canonical paths inside internal `filesDir`/`cacheDir`/`dataDir`, and internal `FileProvider` `private_vault`/`backups` routes.
+- **Backup Memory & Header Validation**: `AppBackupManager` enforces bounded streaming reads (`64 MiB` for `.pdbak`, `128 MiB` for `.pdvaultbak`), validates exact salt (`16B`), IV (`12B`), and PBKDF2 iteration ranges (`10,000..500,000`), and zeroizes temporary plaintext payload buffers immediately after JSON encoding/decoding.
+- **Share Staging Confinement**: `FileOperationsManager.sanitizeShareFileName()` normalizes filenames (collapsing `..`, stripping non-allowlisted characters and leading dots) and verifies canonical containment inside `cacheDir/shared_media/` before issuing a `FileProvider` URI, while blocking `pdvault://` / private items.
+- **Local HTTP Server & Log Hygiene**: `WifiTransferServer` clears active state before closing `ServerSocket` on `stop()`, strips CR/LF and control characters from client request metadata, and sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Content-Security-Policy` headers. `ActivityLogger.sanitizeDetails()` strips control characters alongside token/PIN/`pdvault://` redaction.
+
+## PoC Verification
+
+Each remediated safeguard is covered by an automated JVM/Robolectric verification test that reproduces the blocked input vector and asserts rejection or confinement:
+
+1. **External Private URI Rejection (`PlaybackAndSecurityRegressionTest`)**: Supplies `pdvault://item/42`, `file://${filesDir}/private_vault/secret.enc`, `file://${cacheDir}/cached_secret.mp4`, and `content://${packageName}.fileprovider/private_vault/...` & `.../backups/...` URIs to `PdPlayerViewModel.isSafeExternalPlayableUri()` and confirms all return `false`, while `content://media/...` and `https://...` return `true`.
+2. **Oversized/Corrupt Backup Header Rejection (`PersonalManagerAndBackupTest`)**: Feeds forged `.pdbak` envelopes with an invalid PBKDF2 iteration count (`5`) and a truncated IV (`2B`) into `AppBackupManager.verifyAndPreviewBackup()` and verifies deterministic rejection before cipher initialization.
+3. **Share Staging Path Confinement (`PlaybackAndSecurityRegressionTest` & `SecurityManifestAndXmlTest`)**: Stages a traversal filename (`../../..//evil..mp4`) through `FileOperationsManager.sanitizeShareFileName()` and `buildShareIntent()`, confirming no `..` segments remain and `FileProvider` URI remains scoped inside `shared_media/`, while `pdvault://` throws `IllegalArgumentException`.
+4. **HTTP Response Headers & Clean Server Stop (`WifiServerSecurityTest`)**: Fetches the local Wi-Fi portal index via loopback HTTP and verifies `Referrer-Policy: no-referrer`, `Content-Security-Policy: default-src 'none'...`, and `isRunning == false` with `errorMessage == null` after `stop()`.
+5. **Audit Log Control-Character Scrubbing (`PlaybackAndSecurityRegressionTest`)**: Passes `"\r\nFAKE_STATUS=SUCCESS token=abc123"` to `ActivityLogger.sanitizeDetails()` and confirms CR/LF stripping and `[REDACTED]` replacement.

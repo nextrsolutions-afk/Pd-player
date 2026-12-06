@@ -25,6 +25,7 @@ import com.example.domain.model.AspectRatioMode
 import com.example.domain.model.AudioFxConfig
 import com.example.domain.model.DecoderMode
 import com.example.domain.model.DuplicateGroup
+import com.example.domain.model.FileOrigin
 import com.example.domain.model.FolderModel
 import com.example.domain.model.GestureConfig
 import com.example.domain.model.MediaCategory
@@ -32,6 +33,7 @@ import com.example.domain.model.MediaInspectorInfo
 import com.example.domain.model.MediaItemModel
 import com.example.domain.model.MediaType
 import com.example.domain.model.PermissionAuditItem
+import com.example.domain.model.PersonalFileCategory
 import com.example.domain.model.PersonalFileItem
 import com.example.domain.model.PersonalFolderEntry
 import com.example.domain.model.PlayerPreferences
@@ -56,12 +58,15 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import javax.crypto.Cipher
 
 data class LibraryUiState(
@@ -158,12 +163,40 @@ class PdPlayerViewModel(
     private var scanJob: Job? = null
     private var lastScannedMediaVersion: String? = null
 
+    private val mediaListsSlice = _libraryState
+        .map { Triple(it.videos, it.audios, it.safItems) }
+        .distinctUntilChanged()
+
+    private val videosAndSafSlice = _libraryState
+        .map { it.videos to it.safItems }
+        .distinctUntilChanged()
+
+    private val audiosAndSafSlice = _libraryState
+        .map { it.audios to it.safItems }
+        .distinctUntilChanged()
+
+    private val searchQueryFlow = _libraryState
+        .map { it.searchQuery }
+        .distinctUntilChanged()
+
+    private val sortPrefsFlow = preferences
+        .map { it.sortField to it.sortOrder }
+        .distinctUntilChanged()
+
     init {
         viewModelScope.launch {
-            preferences.collect { p ->
-                val state = _libraryState.value
+            combine(
+                mediaListsSlice,
+                preferences.map { it.showHiddenFolders }.distinctUntilChanged()
+            ) { (videos, audios, safItems), showHidden ->
+                Triple(
+                    videos + safItems.filter { it.mediaType == MediaType.VIDEO },
+                    audios + safItems.filter { it.mediaType == MediaType.AUDIO },
+                    showHidden
+                )
+            }.collect { (videos, audios, showHidden) ->
                 val folders = withContext(Dispatchers.Default) {
-                    repo.buildFolders(state.videos, state.audios, p.showHiddenFolders)
+                    repo.buildFolders(videos, audios, showHidden)
                 }
                 _libraryState.update { it.copy(folders = folders) }
             }
@@ -185,19 +218,46 @@ class PdPlayerViewModel(
             }
             refreshStorageBreakdown()
         }
+        viewModelScope.launch {
+            val treeUris = runCatching {
+                withContext(Dispatchers.IO) {
+                    fileManager.bookmarksFlow.first()
+                        .filter { it.category == "SAF_TREE" }
+                        .map { Uri.parse(it.uri) }
+                }
+            }.getOrDefault(emptyList())
+            if (treeUris.isNotEmpty()) {
+                val loadedMedia = mutableListOf<MediaItemModel>()
+                val loadedFiles = mutableListOf<PersonalFileItem>()
+                treeUris.forEach { tUri ->
+                    loadedMedia.addAll(repo.scanDocumentTree(tUri))
+                    loadedFiles.addAll(fileManager.scanAllDocumentTree(tUri))
+                }
+                if (loadedMedia.isNotEmpty()) {
+                    _libraryState.update { state ->
+                        state.copy(safItems = (state.safItems + loadedMedia).distinctBy { it.uri.toString() })
+                    }
+                }
+                if (loadedFiles.isNotEmpty()) {
+                    _safTreeAllFiles.update { cur ->
+                        (cur + loadedFiles).distinctBy { it.uri.toString() }
+                    }
+                }
+            }
+        }
     }
 
     val personalFiles: StateFlow<List<PersonalFileItem>> = combine(
-        _libraryState,
+        _libraryState.map { it.videos to it.audios }.distinctUntilChanged(),
         _downloadsFiles,
         _safTreeAllFiles,
         pickedBookmarks,
         favorites
-    ) { lib, downloads, safAll, bookmarks, favs ->
+    ) { (videos, audios), downloads, safAll, bookmarks, favs ->
         val favSet = favs.map { it.uri }.toSet()
         fileManager.buildUnifiedFiles(
-            videos = lib.videos,
-            audios = lib.audios,
+            videos = videos,
+            audios = audios,
             downloads = downloads,
             safTreeFiles = safAll,
             bookmarks = bookmarks,
@@ -215,10 +275,10 @@ class PdPlayerViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val categorizedVideos: StateFlow<List<MediaItemModel>> = combine(
-        _libraryState,
+        videosAndSafSlice,
         categoryOverrides
-    ) { lib, overrides ->
-        val base = lib.videos + lib.safItems.filter { it.mediaType == MediaType.VIDEO }
+    ) { (videos, safItems), overrides ->
+        val base = videos + safItems.filter { it.mediaType == MediaType.VIDEO }
         MediaCategorizer.applyCategories(base, overrides)
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -238,22 +298,26 @@ class PdPlayerViewModel(
 
     val filteredVideos: StateFlow<List<MediaItemModel>> = combine(
         categorizedVideos,
-        _libraryState,
-        preferences,
+        searchQueryFlow,
+        sortPrefsFlow,
         _selectedVideoCategory
-    ) { allCategorized, lib, prefs, selectedCategory ->
+    ) { allCategorized, query, (sortField, sortOrder), selectedCategory ->
         val byCat = if (selectedCategory == MediaCategory.ALL) {
             allCategorized
         } else {
             allCategorized.filter { it.category == selectedCategory }
         }
-        filterAndSort(byCat, lib.searchQuery, prefs.sortField, prefs.sortOrder)
+        filterAndSort(byCat, query, sortField, sortOrder)
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val filteredAudios: StateFlow<List<MediaItemModel>> = combine(_libraryState, preferences) { lib, prefs ->
-        val base = lib.audios + lib.safItems.filter { it.mediaType == MediaType.AUDIO }
-        filterAndSort(base, lib.searchQuery, prefs.sortField, prefs.sortOrder)
+    val filteredAudios: StateFlow<List<MediaItemModel>> = combine(
+        audiosAndSafSlice,
+        searchQueryFlow,
+        sortPrefsFlow
+    ) { (audios, safItems), query, (sortField, sortOrder) ->
+        val base = audios + safItems.filter { it.mediaType == MediaType.AUDIO }
+        filterAndSort(base, query, sortField, sortOrder)
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -347,11 +411,54 @@ class PdPlayerViewModel(
         }
     }
 
-    fun openPickedMediaUri(uri: Uri, autoPlay: Boolean = true) {
+    fun isSafeExternalPlayableUri(uri: Uri): Boolean {
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme == "pdvault") return false
+        if (scheme == "file") {
+            val rawPath = uri.path ?: return false
+            val canonical = runCatching { File(rawPath).canonicalPath }.getOrNull() ?: return false
+            val privateRoots = listOfNotNull(
+                runCatching { app.filesDir.canonicalPath }.getOrNull(),
+                runCatching { app.cacheDir.canonicalPath }.getOrNull(),
+                app.applicationInfo?.dataDir?.let { runCatching { File(it).canonicalPath }.getOrNull() }
+            ).distinct()
+            if (privateRoots.any { root -> canonical == root || canonical.startsWith("$root/") }) {
+                return false
+            }
+        }
+        if (scheme == "content" && uri.authority == "${app.packageName}.fileprovider") {
+            val path = uri.path.orEmpty().lowercase()
+            if (path.contains("private_vault") || path.contains("backups")) {
+                return false
+            }
+        }
+        return true
+    }
+
+    fun openPickedMediaUri(
+        uri: Uri,
+        autoPlay: Boolean = true,
+        fromExternalIntent: Boolean = false,
+        onResolved: (MediaItemModel?) -> Unit = {}
+    ) {
         viewModelScope.launch {
+            if (fromExternalIntent && !isSafeExternalPlayableUri(uri)) {
+                activityLogger.log(
+                    operation = "EXT_URI_BLOCK",
+                    provider = "Intent Router",
+                    fileRef = uri.scheme ?: "unknown",
+                    status = ActivityStatus.FAILED,
+                    errorCategory = "SecurityException",
+                    summary = "Blocked unsafe internal or vault URI from external intent"
+                )
+                showMessage("Blocked unsafe private URI")
+                onResolved(null)
+                return@launch
+            }
             val resolved = repo.resolveSingleUri(uri)
             if (resolved == null) {
                 showMessage("Could not open selected media file")
+                onResolved(null)
                 return@launch
             }
             _libraryState.update { state ->
@@ -361,6 +468,7 @@ class PdPlayerViewModel(
             if (autoPlay) {
                 playbackController.playMedia(resolved, listOf(resolved))
             }
+            onResolved(resolved)
         }
     }
 
@@ -813,7 +921,10 @@ class PdPlayerViewModel(
                 resumePlayback, autoRotate, keepScreenOn, screenTimeoutOverrideSeconds,
                 batterySaverMode, lowMemoryMode
             )
-            decoderMode?.let { container.activeDecoderMode = it }
+            decoderMode?.let {
+                container.hasExplicitDecoderOverride = true
+                container.activeDecoderMode = it
+            }
             autoPlayNext?.let {
                 container.autoPlayNext = it
                 playbackController.coreController.setAutoPlayNext(it)
@@ -999,29 +1110,45 @@ class PdPlayerViewModel(
     }
 
     fun deletePersonalFile(item: PersonalFileItem) {
+        if (item.origin == FileOrigin.PHOTO_PICKER) {
+            viewModelScope.launch {
+                fileManager.removeBookmark(item.uri.toString())
+                activityLogger.log(
+                    operation = "BOOKMARK_REMOVE",
+                    provider = item.origin.label,
+                    fileRef = item.displayName,
+                    status = ActivityStatus.SUCCESS,
+                    summary = "Removed photo bookmark ${item.displayName}"
+                )
+                showMessage("Removed ${item.displayName} from library")
+            }
+            return
+        }
         val playable = item.playableMedia
-        if (playable != null) {
+        if (playable != null && item.origin == FileOrigin.MEDIA_STORE) {
             deleteItem(playable)
             return
         }
         viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                runCatching {
-                    if (DocumentsContract.isDocumentUri(app, item.uri)) {
-                        check(DocumentsContract.deleteDocument(app.contentResolver, item.uri)) {
-                            "Document provider rejected delete"
+            val outcomeMessage = withContext(Dispatchers.IO) {
+                val physicalDeleted = runCatching {
+                    when {
+                        DocumentsContract.isDocumentUri(app, item.uri) ->
+                            DocumentsContract.deleteDocument(app.contentResolver, item.uri)
+                        item.uri.scheme == "file" && item.uri.path != null -> {
+                            val f = File(item.uri.path!!)
+                            !f.exists() || f.delete()
                         }
-                    } else if (item.uri.scheme == "file" && item.uri.path != null) {
-                        val f = java.io.File(item.uri.path!!)
-                        if (f.exists()) check(f.delete()) { "Could not delete file" }
-                    } else {
-                        val rows = app.contentResolver.delete(item.uri, null, null)
-                        if (rows <= 0) throw SecurityException("System denied deleting external file")
+                        else -> app.contentResolver.delete(item.uri, null, null) > 0
                     }
+                }.getOrDefault(false)
+
+                if (item.origin == FileOrigin.SAF_DOCUMENT || physicalDeleted) {
                     fileManager.removeBookmark(item.uri.toString())
                 }
+                physicalDeleted
             }
-            res.onSuccess {
+            if (outcomeMessage) {
                 activityLogger.log(
                     operation = "FILE_DELETE",
                     provider = item.origin.label,
@@ -1031,17 +1158,26 @@ class PdPlayerViewModel(
                 )
                 showMessage("Deleted ${item.displayName}")
                 refreshPersonalFiles()
-            }.onFailure { err ->
+            } else if (item.origin == FileOrigin.SAF_DOCUMENT) {
+                activityLogger.log(
+                    operation = "BOOKMARK_REMOVE",
+                    provider = item.origin.label,
+                    fileRef = item.displayName,
+                    status = ActivityStatus.SUCCESS,
+                    summary = "Removed read-only bookmark ${item.displayName}"
+                )
+                showMessage("Removed bookmark ${item.displayName} (original is read-only)")
+            } else {
                 activityLogger.log(
                     operation = "FILE_DELETE",
                     provider = item.origin.label,
                     fileRef = item.displayName,
                     status = ActivityStatus.FAILED,
-                    errorCategory = err::class.java.simpleName,
-                    summary = err.message ?: "Delete failed",
+                    errorCategory = "SecurityException",
+                    summary = "System denied deleting external file",
                     recoveryAction = "Remove bookmark or delete via system Files app."
                 )
-                showMessage(err.message ?: "Delete failed")
+                showMessage("System denied deleting ${item.displayName}")
             }
         }
     }

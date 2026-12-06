@@ -189,7 +189,7 @@ class WifiTransferServer(
                     }
                 }
             } catch (e: Exception) {
-                if (_state.value.isRunning) {
+                if (isActive && _state.value.isRunning) {
                     _state.value = _state.value.copy(
                         isRunning = false,
                         baseUrl = null,
@@ -214,15 +214,8 @@ class WifiTransferServer(
     }
 
     fun stop(reason: String? = null) {
-        expiryJob?.cancel()
-        expiryJob = null
-        acceptJob?.cancel()
-        acceptJob = null
         activeSessionToken = null
         sessionExpiresAtMs = 0L
-        runCatching { serverSocket?.close() }
-        serverSocket = null
-        ipRequestWindows.clear()
         _state.value = _state.value.copy(
             isRunning = false,
             baseUrl = null,
@@ -231,6 +224,13 @@ class WifiTransferServer(
             expiresAtMs = 0L,
             errorMessage = reason
         )
+        expiryJob?.cancel()
+        expiryJob = null
+        acceptJob?.cancel()
+        acceptJob = null
+        runCatching { serverSocket?.close() }
+        serverSocket = null
+        ipRequestWindows.clear()
     }
 
     private fun generateSessionToken(): String {
@@ -321,8 +321,9 @@ class WifiTransferServer(
                 return
             }
 
+            val safeLogPath = rawPath.replace(Regex("[\\u0000-\\u001F\\u007F]"), "")
             _state.value = _state.value.copy(
-                lastClientInfo = "$remoteIp connected ($method $rawPath)"
+                lastClientInfo = "$remoteIp connected ($method $safeLogPath)"
             )
 
             if (method != "GET" && method != "HEAD") {
@@ -507,6 +508,7 @@ class WifiTransferServer(
             append("Accept-Ranges: bytes\r\n")
             append("X-Content-Type-Options: nosniff\r\n")
             append("X-Frame-Options: DENY\r\n")
+            append("Referrer-Policy: no-referrer\r\n")
             append("Cache-Control: no-store\r\n")
             append("Content-Disposition: inline; filename*=UTF-8''$encodedName\r\n")
             if (contentLength >= 0) append("Content-Length: $contentLength\r\n")
@@ -545,6 +547,7 @@ class WifiTransferServer(
             "Content-Type: text/plain\r\n" +
             "Content-Range: $rangeVal\r\n" +
             "X-Content-Type-Options: nosniff\r\n" +
+            "Referrer-Policy: no-referrer\r\n" +
             "Cache-Control: no-store\r\n" +
             "Content-Length: ${body.size}\r\n" +
             "Connection: close\r\n\r\n"
@@ -620,6 +623,8 @@ class WifiTransferServer(
             "Content-Type: $contentType\r\n" +
             "X-Content-Type-Options: nosniff\r\n" +
             "X-Frame-Options: DENY\r\n" +
+            "Referrer-Policy: no-referrer\r\n" +
+            "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n" +
             "Cache-Control: no-store\r\n" +
             "Content-Length: ${bytes.size}\r\n" +
             "Connection: close\r\n\r\n"

@@ -1,7 +1,11 @@
 package com.pdplayer.ui
 
 import android.app.Activity
+import android.graphics.Rect
 import android.net.Uri
+import android.os.Build
+import android.view.LayoutInflater
+import android.view.TextureView
 import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
 import androidx.compose.material3.MaterialTheme
@@ -19,11 +23,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.pressKey
+import androidx.media3.ui.PlayerView
+import androidx.test.core.app.ApplicationProvider
 import com.pdplayer.core.PdAspectRatioMode
 import com.pdplayer.core.PdDecoderMode
 import com.pdplayer.core.PdDecoderTelemetry
 import com.pdplayer.core.PdMediaItem
 import com.pdplayer.core.PdMediaType
+import com.pdplayer.core.PdPlaybackLifecycleState
 import com.pdplayer.core.PdPlaybackState
 import com.pdplayer.core.PdPlaybackUiConfig
 import com.pdplayer.core.PdPlayerError
@@ -275,5 +282,60 @@ class PdVideoPlayerViewTest {
         composeRule.mainClock.advanceTimeBy(2_500L)
         composeRule.waitForIdle()
         assertFalse(hasKeepScreenOn())
+    }
+
+    @Test
+    fun `PdVideoPlayerView inflates TextureView PlayerView, gates loading spinner on lifecycle, and guards empty PiP Rect`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val inflated = LayoutInflater.from(context).inflate(R.layout.pd_texture_player_view, null, false) as PlayerView
+        assertTrue("PlayerView must use TextureView for Compose transforms", inflated.videoSurfaceView is TextureView)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val pip = buildPdPipParams(
+                context = context,
+                isPlaying = true,
+                isLocked = false,
+                videoWidth = 1920,
+                videoHeight = 1080,
+                rotationDegrees = 90,
+                sourceRect = Rect(0, 0, 0, 0)
+            )
+            assertNotNull(pip)
+        }
+
+        var state by mutableStateOf(
+            PdPlaybackState(
+                currentItem = sampleItem(),
+                isBuffering = true,
+                lifecycleState = PdPlaybackLifecycleState.PREPARING
+            )
+        )
+        composeRule.setContent {
+            MaterialTheme {
+                PdVideoPlayerView(
+                    playbackState = state,
+                    player = null,
+                    onBack = {},
+                    onTogglePlayPause = {},
+                    onSeekTo = {},
+                    onSeekBy = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("player_loading_indicator").assertIsDisplayed()
+
+        state = state.copy(isBuffering = false, lifecycleState = PdPlaybackLifecycleState.ENDED)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("player_loading_indicator").assertDoesNotExist()
+
+        state = state.copy(
+            isBuffering = true,
+            lifecycleState = PdPlaybackLifecycleState.ERROR,
+            error = PdPlayerError.DecoderError("Decode failure")
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("player_loading_indicator").assertDoesNotExist()
     }
 }

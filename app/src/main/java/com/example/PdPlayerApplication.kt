@@ -117,6 +117,9 @@ class AppContainer(application: Application) {
     var activeDecoderMode: DecoderMode = DecoderMode.AUTO
 
     @Volatile
+    var hasExplicitDecoderOverride: Boolean = false
+
+    @Volatile
     var latestAudioFxConfig: AudioFxConfig = AudioFxConfig()
 
     @Volatile
@@ -178,6 +181,12 @@ class AppContainer(application: Application) {
             playbackController.coreController.updateExternalVideoFormatTelemetry(frameRate, bitrate)
         }
     }
+
+    fun notifyRenderedFirstFrame() {
+        if (playbackControllerDelegate.isInitialized()) {
+            playbackController.coreController.notifyRenderedFirstFrame()
+        }
+    }
 }
 
 class PdPlayerApplication : Application() {
@@ -192,6 +201,9 @@ class PdPlayerApplication : Application() {
         applicationScope.launch {
             container.preferencesRepository.preferencesFlow.collect { prefs ->
                 val wasLowMemory = container.lowMemoryMode
+                if (!container.hasExplicitDecoderOverride) {
+                    container.activeDecoderMode = prefs.decoderMode
+                }
                 container.lowMemoryMode = prefs.lowMemoryMode
                 container.autoPlayNext = prefs.autoPlayNext
                 container.batterySaverMode = prefs.batterySaverMode

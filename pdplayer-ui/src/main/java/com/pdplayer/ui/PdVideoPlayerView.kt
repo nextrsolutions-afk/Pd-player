@@ -13,6 +13,7 @@ import android.graphics.drawable.Icon as AndroidIcon
 import android.media.AudioManager
 import android.os.Build
 import android.util.Rational
+import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -148,6 +149,7 @@ import com.pdplayer.core.PdAspectRatioMode
 import com.pdplayer.core.PdDecoderMode
 import com.pdplayer.core.PdDecoderTelemetry
 import com.pdplayer.core.PdMediaItem
+import com.pdplayer.core.PdPlaybackLifecycleState
 import com.pdplayer.core.PdPlaybackState
 import com.pdplayer.core.PdPlaybackUiConfig
 import com.pdplayer.core.PdRepeatMode
@@ -181,7 +183,9 @@ fun buildPdPipParams(
     val ratio = (w.toFloat() / h.toFloat()).coerceIn(0.45f, 2.35f)
     val safeW = (ratio * 1000).toInt().coerceAtLeast(100)
     builder.setAspectRatio(Rational(safeW, 1000))
-    if (sourceRect != null) builder.setSourceRectHint(sourceRect)
+    if (sourceRect != null && !sourceRect.isEmpty && sourceRect.width() > 0 && sourceRect.height() > 0) {
+        builder.setSourceRectHint(sourceRect)
+    }
 
     val prevIcon = AndroidIcon.createWithResource(context, android.R.drawable.ic_media_previous)
     val toggleIcon = AndroidIcon.createWithResource(
@@ -700,18 +704,24 @@ fun PdVideoPlayerView(
 
         AndroidView(
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                val inflated = runCatching {
+                    LayoutInflater.from(ctx).inflate(R.layout.pd_texture_player_view, null, false) as? PlayerView
+                }.getOrNull()
+                (inflated ?: PlayerView(ctx)).apply {
                     useController = false
                     subtitleView?.visibility = View.GONE
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                    setKeepContentOnPlayerReset(true)
+                    setKeepContentOnPlayerReset(false)
                     this.player = player
                     this.resizeMode = resizeMode
                 }
             },
             update = { view ->
                 if (view.player !== player) view.player = player
-                view.resizeMode = resizeMode
+                if (view.resizeMode != resizeMode) view.resizeMode = resizeMode
+            },
+            onRelease = { view ->
+                view.player = null
             },
             modifier = Modifier
                 .fillMaxSize()
@@ -985,9 +995,20 @@ fun PdVideoPlayerView(
             }
         }
 
-        if (playbackState.isBuffering) {
+        val showLoadingSpinner = (
+            playbackState.isBuffering ||
+                playbackState.lifecycleState == PdPlaybackLifecycleState.INITIALIZING ||
+                playbackState.lifecycleState == PdPlaybackLifecycleState.PREPARING
+            ) &&
+            playbackState.error == null &&
+            playbackState.lifecycleState != PdPlaybackLifecycleState.ENDED &&
+            playbackState.lifecycleState != PdPlaybackLifecycleState.IDLE
+
+        if (showLoadingSpinner) {
             CircularProgressIndicator(
-                modifier = Modifier.align(Alignment.Center),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .testTag("player_loading_indicator"),
                 color = MaterialTheme.colorScheme.primary
             )
         }

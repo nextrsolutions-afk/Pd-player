@@ -88,6 +88,7 @@ class PdPlayerController(
 
     private var managedPlayer: Player? = null
     private var ownsPlayerInstance: Boolean = false
+    private var playMediaJob: Job? = null
     private var positionTickerJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var restoreSeekParamsJob: Job? = null
@@ -97,16 +98,39 @@ class PdPlayerController(
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            _state.update { it.copy(isPlaying = isPlaying) }
+            val pState = managedPlayer?.playbackState ?: Player.STATE_IDLE
+            _state.update { current ->
+                val nextLifecycle = when {
+                    current.error != null -> PdPlaybackLifecycleState.ERROR
+                    pState == Player.STATE_ENDED -> PdPlaybackLifecycleState.ENDED
+                    pState == Player.STATE_BUFFERING -> PdPlaybackLifecycleState.BUFFERING
+                    isPlaying -> PdPlaybackLifecycleState.PLAYING
+                    pState == Player.STATE_READY -> PdPlaybackLifecycleState.PAUSED
+                    else -> current.lifecycleState
+                }
+                current.copy(isPlaying = isPlaying, lifecycleState = nextLifecycle)
+            }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             val buffering = playbackState == Player.STATE_BUFFERING
             val p = managedPlayer
-            _state.update {
-                it.copy(
+            _state.update { current ->
+                val nextLifecycle = when (playbackState) {
+                    Player.STATE_BUFFERING -> PdPlaybackLifecycleState.BUFFERING
+                    Player.STATE_READY -> if (p?.isPlaying == true) {
+                        PdPlaybackLifecycleState.PLAYING
+                    } else {
+                        PdPlaybackLifecycleState.READY
+                    }
+                    Player.STATE_ENDED -> PdPlaybackLifecycleState.ENDED
+                    else -> if (current.error != null) PdPlaybackLifecycleState.ERROR else PdPlaybackLifecycleState.IDLE
+                }
+                current.copy(
                     isBuffering = buffering,
-                    durationMs = p?.duration?.takeIf { d -> d > 0 } ?: it.durationMs
+                    isPlaying = if (playbackState == Player.STATE_ENDED) false else current.isPlaying,
+                    durationMs = p?.duration?.takeIf { d -> d > 0 } ?: current.durationMs,
+                    lifecycleState = nextLifecycle
                 )
             }
             if (playbackState == Player.STATE_READY) {
@@ -117,6 +141,10 @@ class PdPlayerController(
             }
         }
 
+        override fun onRenderedFirstFrame() {
+            _state.update { it.copy(hasRenderedFirstFrame = true) }
+        }
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val idx = managedPlayer?.currentMediaItemIndex ?: 0
             val queueItem = _state.value.queue.getOrNull(idx)
@@ -124,6 +152,9 @@ class PdPlayerController(
                 it.copy(
                     currentIndex = idx,
                     currentItem = queueItem ?: it.currentItem,
+                    videoWidth = queueItem?.width ?: 0,
+                    videoHeight = queueItem?.height ?: 0,
+                    hasRenderedFirstFrame = false,
                     abRepeatStartMs = null,
                     abRepeatEndMs = null,
                     activeSubtitleCues = emptyList(),
@@ -148,17 +179,34 @@ class PdPlayerController(
         }
 
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
-            audioEffectController.attachToSession(audioSessionId, latestAudioFxConfig)
+            if (config.manageAudioEffects) {
+                audioEffectController.attachToSession(audioSessionId, latestAudioFxConfig)
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
             val mapped = mapPlaybackError(error)
-            _state.update { it.copy(isPlaying = false, error = mapped) }
+            _state.update {
+                it.copy(
+                    isPlaying = false,
+                    isBuffering = false,
+                    lifecycleState = PdPlaybackLifecycleState.ERROR,
+                    error = mapped
+                )
+            }
             _events.tryEmit(PdPlayerEvent.ErrorOccurred(mapped))
         }
     }
 
     private val analyticsListener = object : AnalyticsListener {
+        override fun onRenderedFirstFrame(
+            eventTime: AnalyticsListener.EventTime,
+            output: Any,
+            renderTimeMs: Long
+        ) {
+            _state.update { it.copy(hasRenderedFirstFrame = true) }
+        }
+
         override fun onVideoDecoderInitialized(
             eventTime: AnalyticsListener.EventTime,
             decoderName: String,
@@ -204,6 +252,23 @@ class PdPlayerController(
         startPositionTicker()
     }
 
+    fun detachExternalPlayerIfSame(player: Player) {
+        if (managedPlayer === player && !ownsPlayerInstance) {
+            detachCurrentPlayer()
+            _state.update {
+                it.copy(
+                    isPlaying = false,
+                    isBuffering = false,
+                    lifecycleState = PdPlaybackLifecycleState.IDLE
+                )
+            }
+        }
+    }
+
+    fun notifyRenderedFirstFrame() {
+        _state.update { it.copy(hasRenderedFirstFrame = true) }
+    }
+
     private fun syncFromPlayer(player: Player) {
         val repeat = when (player.repeatMode) {
             Player.REPEAT_MODE_ONE -> PdRepeatMode.ONE
@@ -212,16 +277,26 @@ class PdPlayerController(
         }
         val videoSize = player.videoSize
         _state.update {
+            val pState = player.playbackState
+            val nextLifecycle = when {
+                it.error != null -> PdPlaybackLifecycleState.ERROR
+                pState == Player.STATE_ENDED -> PdPlaybackLifecycleState.ENDED
+                pState == Player.STATE_BUFFERING -> PdPlaybackLifecycleState.BUFFERING
+                player.isPlaying -> PdPlaybackLifecycleState.PLAYING
+                pState == Player.STATE_READY -> PdPlaybackLifecycleState.READY
+                else -> it.lifecycleState
+            }
             it.copy(
                 isPlaying = player.isPlaying,
-                isBuffering = player.playbackState == Player.STATE_BUFFERING,
+                isBuffering = pState == Player.STATE_BUFFERING,
                 durationMs = player.duration.takeIf { d -> d > 0 } ?: it.durationMs,
                 positionMs = player.currentPosition.coerceAtLeast(0L),
                 playbackSpeed = player.playbackParameters.speed.coerceIn(0.25f, 4.0f),
                 repeatMode = repeat,
                 shuffleEnabled = player.shuffleModeEnabled,
                 videoWidth = if (videoSize.width > 0) videoSize.width else it.videoWidth,
-                videoHeight = if (videoSize.height > 0) videoSize.height else it.videoHeight
+                videoHeight = if (videoSize.height > 0) videoSize.height else it.videoHeight,
+                lifecycleState = nextLifecycle
             )
         }
         if (player.currentTracks.groups.isNotEmpty()) {
@@ -375,12 +450,49 @@ class PdPlayerController(
         rotationDegrees: Int? = null
     ) {
         if (isReleased) return
-        scope.launch {
-            decoderMode?.let { activeDecoderMode = it }
-            val startIdx = queue.indexOfFirst { it.uri == item.uri }.coerceAtLeast(0)
+        playMediaJob?.cancel()
+        val effectiveQueue = if (queue.isEmpty()) listOf(item) else queue
+        val startIdx = effectiveQueue.indexOfFirst { it.uri == item.uri }.coerceAtLeast(0)
+        val clampedStartPos = startPositionMs.coerceAtLeast(0L)
+        val resolvedSpeed = (playbackSpeed ?: _state.value.playbackSpeed).coerceIn(0.25f, 4.0f)
+
+        decoderMode?.let { activeDecoderMode = it }
+        _state.update {
+            it.copy(
+                currentItem = item,
+                queue = effectiveQueue,
+                currentIndex = startIdx,
+                isPlaying = false,
+                isBuffering = true,
+                positionMs = clampedStartPos,
+                durationMs = item.durationMs.coerceAtLeast(0L),
+                videoWidth = item.width,
+                videoHeight = item.height,
+                audioOnlyMode = audioOnly,
+                playbackSpeed = resolvedSpeed,
+                isTemporarySpeedActive = false,
+                temporarySpeedMultiplier = null,
+                lastFrameStepPositionMs = null,
+                lastFrameStepDeltaMs = null,
+                aspectRatioMode = aspectRatioMode ?: it.aspectRatioMode,
+                decoderMode = decoderMode ?: it.decoderMode,
+                rotationDegrees = rotationDegrees ?: it.rotationDegrees,
+                subtitleDelayMs = subtitleDelayMs,
+                externalSubtitleUri = externalSubtitleUri,
+                externalSubtitleLabel = externalSubtitleUri?.lastPathSegment,
+                loadedSubtitleCues = emptyList(),
+                abRepeatStartMs = null,
+                abRepeatEndMs = null,
+                error = null,
+                lifecycleState = PdPlaybackLifecycleState.INITIALIZING,
+                hasRenderedFirstFrame = false
+            )
+        }
+
+        playMediaJob = scope.launch {
             var initialLoadedCues: List<PdSubtitleCueItem> = emptyList()
             val mediaItems = withContext(Dispatchers.IO) {
-                queue.mapIndexed { idx, qItem ->
+                effectiveQueue.mapIndexed { idx, qItem ->
                     val subConfig = if (idx == startIdx && externalSubtitleUri != null) {
                         val prepResult = subtitleEngine.prepareExternalSubtitle(
                             externalSubtitleUri,
@@ -395,34 +507,18 @@ class PdPlayerController(
                     buildMedia3Item(qItem, subConfig)
                 }
             }
+            if (!isActive || isReleased) return@launch
 
-            val resolvedSpeed = (playbackSpeed ?: _state.value.playbackSpeed).coerceIn(0.25f, 4.0f)
             _state.update {
                 it.copy(
-                    currentItem = item,
-                    queue = queue,
-                    currentIndex = startIdx,
-                    audioOnlyMode = audioOnly,
-                    playbackSpeed = resolvedSpeed,
-                    isTemporarySpeedActive = false,
-                    temporarySpeedMultiplier = null,
-                    lastFrameStepPositionMs = null,
-                    lastFrameStepDeltaMs = null,
-                    aspectRatioMode = aspectRatioMode ?: it.aspectRatioMode,
-                    decoderMode = decoderMode ?: it.decoderMode,
-                    rotationDegrees = rotationDegrees ?: it.rotationDegrees,
-                    subtitleDelayMs = subtitleDelayMs,
-                    externalSubtitleUri = externalSubtitleUri,
-                    externalSubtitleLabel = externalSubtitleUri?.lastPathSegment,
                     loadedSubtitleCues = initialLoadedCues,
-                    abRepeatStartMs = null,
-                    abRepeatEndMs = null,
-                    error = null
+                    lifecycleState = PdPlaybackLifecycleState.PREPARING
                 )
             }
 
             runCatching { ensurePlayerOrExternal() }
                 .onSuccess { player ->
+                    if (!isActive || isReleased) return@onSuccess
                     if (ownsPlayerInstance && player is ExoPlayer) {
                         val wake = when {
                             item.isNetworkStream -> C.WAKE_MODE_NETWORK
@@ -432,14 +528,21 @@ class PdPlayerController(
                         player.setWakeMode(wake)
                     }
                     syncPauseAtEndOfMediaItems(player)
-                    player.setMediaItems(mediaItems, startIdx, startPositionMs.coerceAtLeast(0L))
+                    player.setMediaItems(mediaItems, startIdx, clampedStartPos)
                     player.playbackParameters = PlaybackParameters(resolvedSpeed, 1.0f)
                     player.prepare()
                     player.playWhenReady = autoPlay
                 }
                 .onFailure { err ->
+                    if (!isActive || err is kotlinx.coroutines.CancellationException) return@onFailure
                     val mapped = PdPlayerError.UnexpectedError(err.message ?: "Playback service error", err)
-                    _state.update { it.copy(error = mapped) }
+                    _state.update {
+                        it.copy(
+                            isBuffering = false,
+                            lifecycleState = PdPlaybackLifecycleState.ERROR,
+                            error = mapped
+                        )
+                    }
                     _events.tryEmit(PdPlayerEvent.ErrorOccurred(mapped))
                 }
         }
@@ -637,23 +740,40 @@ class PdPlayerController(
     fun setDecoderMode(mode: PdDecoderMode) {
         activeDecoderMode = mode
         resetDecoderTelemetrySwitching()
-        _state.update { it.copy(decoderMode = mode, error = null) }
+        val hadError = _state.value.error != null
+        _state.update {
+            it.copy(
+                decoderMode = mode,
+                error = null,
+                isBuffering = true,
+                lifecycleState = PdPlaybackLifecycleState.PREPARING,
+                hasRenderedFirstFrame = false
+            )
+        }
         withManagedOrExternalPlayer { p ->
-            val pos = p.currentPosition
-            val wasPlaying = p.isPlaying
+            val pos = p.currentPosition.coerceAtLeast(0L)
+            val shouldPlay = p.isPlaying || p.playWhenReady || hadError || p.playerError != null
             p.stop()
             p.prepare()
-            p.seekTo(pos)
-            p.playWhenReady = wasPlaying
+            if (pos > 0L) p.seekTo(pos)
+            p.playWhenReady = shouldPlay
+            if (shouldPlay) p.play()
         }
     }
 
     fun retry() {
-        _state.update { it.copy(error = null) }
+        _state.update {
+            it.copy(
+                error = null,
+                isBuffering = true,
+                lifecycleState = PdPlaybackLifecycleState.PREPARING
+            )
+        }
         withManagedOrExternalPlayer { p ->
             val pos = p.currentPosition.coerceAtLeast(0L)
             p.prepare()
             if (pos > 0L) p.seekTo(pos)
+            p.playWhenReady = true
             p.play()
         }
     }
@@ -824,10 +944,14 @@ class PdPlayerController(
     fun applyAudioFx(config: PdAudioFxConfig) {
         latestAudioFxConfig = config
         audioProcessor.updateConfig(config)
-        audioEffectController.applyConfig(config)
+        if (this.config.manageAudioEffects) {
+            audioEffectController.applyConfig(config)
+        }
     }
 
     fun clearCurrentMedia() {
+        playMediaJob?.cancel()
+        playMediaJob = null
         managedPlayer?.let { p ->
             p.pause()
             p.stop()
@@ -852,18 +976,31 @@ class PdPlayerController(
                 externalSubtitleLabel = null,
                 abRepeatStartMs = null,
                 abRepeatEndMs = null,
-                error = null
+                error = null,
+                lifecycleState = PdPlaybackLifecycleState.IDLE,
+                hasRenderedFirstFrame = false
             )
         }
     }
 
     fun clearError() {
-        _state.update { it.copy(error = null) }
+        _state.update {
+            it.copy(
+                error = null,
+                lifecycleState = if (it.lifecycleState == PdPlaybackLifecycleState.ERROR) {
+                    PdPlaybackLifecycleState.IDLE
+                } else {
+                    it.lifecycleState
+                }
+            )
+        }
     }
 
     fun release() {
         if (isReleased) return
         isReleased = true
+        playMediaJob?.cancel()
+        playMediaJob = null
         restoreSeekParamsJob?.cancel()
         restoreSeekParamsJob = null
         positionTickerJob?.cancel()

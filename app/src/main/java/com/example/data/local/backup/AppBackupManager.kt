@@ -296,14 +296,18 @@ class AppBackupManager(
             val payload = captureCurrentPayload(now)
             val summary = payload.countSummary()
             val plainBytes = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
-            val archive = buildEncryptedEnvelope(
-                magic = MAGIC_APP_V1,
-                plainBytes = plainBytes,
-                passphrase = passphrase,
-                createdAtMs = now,
-                includesVault = false,
-                summary = summary
-            )
+            val archive = try {
+                buildEncryptedEnvelope(
+                    magic = MAGIC_APP_V1,
+                    plainBytes = plainBytes,
+                    passphrase = passphrase,
+                    createdAtMs = now,
+                    includesVault = false,
+                    summary = summary
+                )
+            } finally {
+                VaultCrypto.zeroize(plainBytes)
+            }
 
             try {
                 FileOutputStream(tmpFile).use { out ->
@@ -372,14 +376,18 @@ class AppBackupManager(
             val payload = captureCurrentPayload(now)
             val summary = payload.countSummary()
             val plainBytes = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
-            val archive = buildEncryptedEnvelope(
-                magic = MAGIC_APP_V1,
-                plainBytes = plainBytes,
-                passphrase = passphrase,
-                createdAtMs = now,
-                includesVault = false,
-                summary = summary
-            )
+            val archive = try {
+                buildEncryptedEnvelope(
+                    magic = MAGIC_APP_V1,
+                    plainBytes = plainBytes,
+                    passphrase = passphrase,
+                    createdAtMs = now,
+                    includesVault = false,
+                    summary = summary
+                )
+            } finally {
+                VaultCrypto.zeroize(plainBytes)
+            }
 
             val outStream = context.contentResolver.openOutputStream(targetUri)
                 ?: throw IllegalStateException("Cannot write to selected backup destination")
@@ -433,9 +441,13 @@ class AppBackupManager(
         passphrase: String
     ): Result<BackupPreviewInfo> = withContext(Dispatchers.IO) {
         runCatching {
-            val rawBytes = readUriBytes(sourceUri)
+            val rawBytes = readUriBytes(sourceUri, maxBytes = MAX_APP_BACKUP_BYTES)
             val (header, plainBytes) = decryptEnvelope(rawBytes, passphrase, expectVault = false)
-            val payload = json.decodeFromString<AppBackupPayload>(String(plainBytes, Charsets.UTF_8))
+            val payload = try {
+                json.decodeFromString<AppBackupPayload>(String(plainBytes, Charsets.UTF_8))
+            } finally {
+                VaultCrypto.zeroize(plainBytes)
+            }
             activityLogger.log(
                 operation = "BACKUP_VERIFY",
                 provider = "Local Backup",
@@ -471,9 +483,13 @@ class AppBackupManager(
         createPreRestoreSnapshot: Boolean = true
     ): Result<AppBackupPayload> = withContext(Dispatchers.IO) {
         runCatching {
-            val rawBytes = readUriBytes(sourceUri)
+            val rawBytes = readUriBytes(sourceUri, maxBytes = MAX_APP_BACKUP_BYTES)
             val (header, plainBytes) = decryptEnvelope(rawBytes, passphrase, expectVault = false)
-            val targetPayload = json.decodeFromString<AppBackupPayload>(String(plainBytes, Charsets.UTF_8))
+            val targetPayload = try {
+                json.decodeFromString<AppBackupPayload>(String(plainBytes, Charsets.UTF_8))
+            } finally {
+                VaultCrypto.zeroize(plainBytes)
+            }
 
             // Capture rollback snapshot before mutating DB or preferences
             val preRestoreSnapshot = captureCurrentPayload(System.currentTimeMillis())
@@ -548,14 +564,18 @@ class AppBackupManager(
             val now = System.currentTimeMillis()
             val payload = PortableVaultPayload(createdAtMs = now, items = dtos)
             val plainBytes = json.encodeToString(payload).toByteArray(Charsets.UTF_8)
-            val archive = buildEncryptedEnvelope(
-                magic = MAGIC_VAULT_V1,
-                plainBytes = plainBytes,
-                passphrase = passphrase,
-                createdAtMs = now,
-                includesVault = true,
-                summary = "${dtos.size} encrypted vault item(s)"
-            )
+            val archive = try {
+                buildEncryptedEnvelope(
+                    magic = MAGIC_VAULT_V1,
+                    plainBytes = plainBytes,
+                    passphrase = passphrase,
+                    createdAtMs = now,
+                    includesVault = true,
+                    summary = "${dtos.size} encrypted vault item(s)"
+                )
+            } finally {
+                VaultCrypto.zeroize(plainBytes)
+            }
             val outStream = context.contentResolver.openOutputStream(targetUri)
                 ?: throw IllegalStateException("Cannot write portable vault archive")
             outStream.use { it.write(archive.fullBytes); it.flush() }
@@ -603,9 +623,13 @@ class AppBackupManager(
             check(privacyVaultManager.isVaultUnlocked.value) {
                 "Unlock Private Vault before importing a portable vault archive"
             }
-            val rawBytes = readUriBytes(sourceUri)
+            val rawBytes = readUriBytes(sourceUri, maxBytes = MAX_VAULT_BACKUP_BYTES)
             val (_, plainBytes) = decryptEnvelope(rawBytes, passphrase, expectVault = true)
-            val payload = json.decodeFromString<PortableVaultPayload>(String(plainBytes, Charsets.UTF_8))
+            val payload = try {
+                json.decodeFromString<PortableVaultPayload>(String(plainBytes, Charsets.UTF_8))
+            } finally {
+                VaultCrypto.zeroize(plainBytes)
+            }
             var imported = 0
             for (item in payload.items) {
                 val decoded = Base64.decode(item.payloadBase64, Base64.DEFAULT)
@@ -974,9 +998,16 @@ class AppBackupManager(
         require(header.formatVersion == 1) { "Unsupported backup format version: ${header.formatVersion}" }
         require(header.includesVault == expectVault) { "Backup type mismatch" }
 
+        require(header.iterations in MIN_PBKDF2_ITERATIONS..MAX_PBKDF2_ITERATIONS) {
+            "Unsupported backup KDF iterations: ${header.iterations}"
+        }
+
         val ciphertext = rawBytes.copyOfRange(headerLineEnd + 1, rawBytes.size)
         val salt = VaultCrypto.hexToBytes(header.saltHex)
         val iv = VaultCrypto.hexToBytes(header.ivHex)
+        require(salt.size == 16 && iv.size == 12) {
+            "Corrupt backup cryptographic header parameters"
+        }
         val keyBytes = deriveAesKeyBytes(passphrase, salt, header.iterations)
         val keySpec = SecretKeySpec(keyBytes, "AES")
         val plainBytes = try {
@@ -1004,7 +1035,7 @@ class AppBackupManager(
 
     private fun deriveAesKeyBytes(passphrase: String, salt: ByteArray, iterations: Int): ByteArray {
         val chars = passphrase.toCharArray()
-        val spec = PBEKeySpec(chars, salt, iterations.coerceIn(10_000, 1_000_000), 256)
+        val spec = PBEKeySpec(chars, salt, iterations.coerceIn(MIN_PBKDF2_ITERATIONS, MAX_PBKDF2_ITERATIONS), 256)
         return try {
             SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
         } finally {
@@ -1016,15 +1047,33 @@ class AppBackupManager(
     private fun sha256Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
-    private fun readUriBytes(uri: Uri): ByteArray {
-        if (uri.scheme == "file" && uri.path != null) {
+    private fun readUriBytes(uri: Uri, maxBytes: Int = MAX_APP_BACKUP_BYTES): ByteArray {
+        val inp = if (uri.scheme == "file" && uri.path != null) {
             val file = File(uri.path!!)
             require(file.exists()) { "Backup file not found at ${file.name}" }
-            return file.readBytes()
+            require(file.length() <= maxBytes) {
+                "Backup archive exceeds maximum allowed size (${maxBytes / (1024 * 1024)} MB)"
+            }
+            file.inputStream()
+        } else {
+            context.contentResolver.openInputStream(uri)
+                ?: throw IllegalStateException("Cannot open selected backup file")
         }
-        val inp = context.contentResolver.openInputStream(uri)
-            ?: throw IllegalStateException("Cannot open selected backup file")
-        return inp.use { it.readBytes() }
+        return inp.use { stream ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0L
+            while (true) {
+                val read = stream.read(buf)
+                if (read <= 0) break
+                total += read
+                require(total <= maxBytes) {
+                    "Backup archive exceeds maximum allowed size (${maxBytes / (1024 * 1024)} MB)"
+                }
+                out.write(buf, 0, read)
+            }
+            out.toByteArray()
+        }
     }
 
     private fun resolveDisplayName(uri: Uri): String? {
@@ -1116,5 +1165,9 @@ class AppBackupManager(
     companion object {
         private const val MAGIC_APP_V1 = "PDBK_V1\n"
         private const val MAGIC_VAULT_V1 = "PDVB_V1\n"
+        const val MAX_APP_BACKUP_BYTES = 64 * 1024 * 1024
+        const val MAX_VAULT_BACKUP_BYTES = 128 * 1024 * 1024
+        private const val MIN_PBKDF2_ITERATIONS = 10_000
+        private const val MAX_PBKDF2_ITERATIONS = 500_000
     }
 }

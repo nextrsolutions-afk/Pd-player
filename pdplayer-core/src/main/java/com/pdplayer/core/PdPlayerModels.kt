@@ -32,6 +32,18 @@ enum class PdRepeatMode(val label: String) {
     ALL("Repeat All")
 }
 
+enum class PdPlaybackLifecycleState {
+    IDLE,
+    INITIALIZING,
+    PREPARING,
+    BUFFERING,
+    READY,
+    PLAYING,
+    PAUSED,
+    ENDED,
+    ERROR
+}
+
 data class PdMediaItem(
     val id: Long = 0L,
     val uri: Uri,
@@ -173,7 +185,9 @@ data class PdPlaybackState(
     val abRepeatStartMs: Long? = null,
     val abRepeatEndMs: Long? = null,
     val sleepTimerRemainingSec: Int? = null,
-    val error: PdPlayerError? = null
+    val error: PdPlayerError? = null,
+    val lifecycleState: PdPlaybackLifecycleState = PdPlaybackLifecycleState.IDLE,
+    val hasRenderedFirstFrame: Boolean = false
 ) {
     val errorMessage: String? get() = error?.message
 }
@@ -231,5 +245,6 @@ data class PdPlayerConfig(
     val httpConnectTimeoutMs: Int = 15_000,
     val httpReadTimeoutMs: Int = 15_000,
     val backBufferDurationMs: Int = 10_000,
-    val customDataSourceFactory: DataSource.Factory? = null
+    val customDataSourceFactory: DataSource.Factory? = null,
+    val manageAudioEffects: Boolean = true
 )

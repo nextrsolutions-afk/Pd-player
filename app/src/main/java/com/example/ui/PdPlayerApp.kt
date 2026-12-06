@@ -241,8 +241,12 @@ fun PdPlayerApp(
             runCatching {
                 context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            viewModel.openPickedMediaUri(uri, autoPlay = true)
-            navController.navigate(PdRoute.VideoPlayer)
+            viewModel.openPickedMediaUri(uri, autoPlay = true) { resolved ->
+                if (resolved != null) {
+                    val dest = if (resolved.mediaType == MediaType.AUDIO) PdRoute.AudioPlayer else PdRoute.VideoPlayer
+                    navController.navigate(dest)
+                }
+            }
         }
     }
 
@@ -315,6 +319,9 @@ fun PdPlayerApp(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
             viewModel.playbackController.launchAttachExternalSubtitle(uri) { result ->
                 result.onSuccess { fmt -> viewModel.showMessage("Subtitle loaded ($fmt)") }
                     .onFailure { err -> viewModel.showMessage(err.message ?: "Unsupported subtitle") }
@@ -390,8 +397,16 @@ fun PdPlayerApp(
 
     LaunchedEffect(incomingExternalUri) {
         if (incomingExternalUri != null) {
-            viewModel.openPickedMediaUri(incomingExternalUri, autoPlay = true)
-            navController.navigate(PdRoute.VideoPlayer)
+            viewModel.openPickedMediaUri(
+                uri = incomingExternalUri,
+                autoPlay = true,
+                fromExternalIntent = true
+            ) { resolved ->
+                if (resolved != null) {
+                    val dest = if (resolved.mediaType == MediaType.AUDIO) PdRoute.AudioPlayer else PdRoute.VideoPlayer
+                    navController.navigate(dest)
+                }
+            }
             onConsumeExternalUri()
         }
     }
@@ -670,9 +685,13 @@ fun PdPlayerApp(
                         modifier = if (isFullScreenPlayer) Modifier.fillMaxSize() else Modifier.padding(innerPadding)
                     ) {
                         composable<PdRoute.Home> {
+                            val pickedPhotos = remember(personalFiles) {
+                                personalFiles.filter { it.category == com.example.domain.model.PersonalFileCategory.PHOTOS }
+                            }
                             HomeScreen(
                                 videos = filteredVideos,
                                 audios = filteredAudios,
+                                pickedPhotos = pickedPhotos,
                                 folders = libState.folders,
                                 continueWatching = continueWatching,
                                 recentHistory = recentHistory,

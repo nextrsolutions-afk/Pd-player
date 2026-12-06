@@ -305,8 +305,11 @@ class FileOperationsManager(
                 if (!exists()) mkdirs()
             }
             val source = File(item.absolutePath)
-            val safeName = item.displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val safeName = sanitizeShareFileName(item.displayName)
             val stagedFile = File(sharedDir, safeName)
+            require(stagedFile.canonicalPath.startsWith(sharedDir.canonicalPath + File.separator)) {
+                "Invalid share staging path"
+            }
             if (source.canonicalPath != stagedFile.canonicalPath && source.exists()) {
                 source.inputStream().use { inp ->
                     stagedFile.outputStream().use { out -> inp.copyTo(out, 64 * 1024) }
@@ -341,5 +344,14 @@ class FileOperationsManager(
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text)
         }
+    }
+
+    companion object {
+        fun sanitizeShareFileName(displayName: String): String =
+            displayName
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .replace(Regex("\\.{2,}"), ".")
+                .trim('.')
+                .ifBlank { "media_item" }
     }
 }
