@@ -119,15 +119,9 @@ fun PdAudioPlayerView(
         runCatching { focusRequester.requestFocus() }
     }
 
-    val audioCyan = Color(0xFF00E5FF)
-    val audioViolet = Color(0xFFA78BFA)
-    val audioEmerald = Color(0xFF34D399)
-    val audioAmber = Color(0xFFFBBF24)
-    val audioCoral = Color(0xFFFF6B8B)
     val bgBrush = Brush.verticalGradient(
         listOf(
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f),
-            audioViolet.copy(alpha = 0.14f),
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f),
             MaterialTheme.colorScheme.background
         )
     )
@@ -175,16 +169,16 @@ fun PdAudioPlayerView(
             actions = {
                 if (item?.mediaType == PdMediaType.VIDEO) {
                     IconButton(onClick = onSwitchToVideo) {
-                        Icon(Icons.Default.OndemandVideo, contentDescription = "Switch to Video", tint = audioCyan)
+                        Icon(Icons.Default.OndemandVideo, contentDescription = "Switch to Video", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
                 if (onOpenEqualizer != null) {
                     IconButton(onClick = onOpenEqualizer, modifier = Modifier.testTag("audio_eq_btn")) {
-                        Icon(Icons.Default.Equalizer, contentDescription = "Equalizer", tint = audioViolet)
+                        Icon(Icons.Default.Equalizer, contentDescription = "Equalizer")
                     }
                 }
                 IconButton(onClick = { showQueueSheet = true }) {
-                    Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Queue", tint = audioEmerald)
+                    Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Queue")
                 }
             }
         )
@@ -202,8 +196,8 @@ fun PdAudioPlayerView(
                 .size(240.dp)
                 .clip(RoundedCornerShape(28.dp))
                 .border(
-                    width = 1.5.dp,
-                    brush = Brush.linearGradient(listOf(audioCyan.copy(alpha = 0.7f), audioViolet.copy(alpha = 0.7f), audioCoral.copy(alpha = 0.7f))),
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant,
                     shape = RoundedCornerShape(28.dp)
                 )
             val albumArtUri = remember(item?.albumId, item?.isPrivate) {
@@ -234,20 +228,13 @@ fun PdAudioPlayerView(
             } else {
                 Box(
                     modifier = artFrameModifier
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    MaterialTheme.colorScheme.primaryContainer,
-                                    MaterialTheme.colorScheme.secondaryContainer
-                                )
-                            )
-                        ),
+                        .background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.MusicNote,
                         contentDescription = item?.title ?: "Audio cover",
-                        tint = audioCyan,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.size(88.dp)
                     )
                 }
@@ -317,7 +304,7 @@ fun PdAudioPlayerView(
                 ) {
                     LinearProgressIndicator(
                         modifier = Modifier.fillMaxWidth(0.55f),
-                        color = audioCyan
+                        color = MaterialTheme.colorScheme.primary
                     )
                     Text(
                         text = "Loading audio...",
@@ -358,7 +345,7 @@ fun PdAudioPlayerView(
                     Icon(
                         Icons.Default.Shuffle,
                         contentDescription = "Shuffle",
-                        tint = if (playbackState.shuffleEnabled) audioEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = if (playbackState.shuffleEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 IconButton(onClick = onPrevious) {
@@ -389,7 +376,7 @@ fun PdAudioPlayerView(
                     Icon(
                         imageVector = if (playbackState.repeatMode == PdRepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
                         contentDescription = "Repeat",
-                        tint = if (playbackState.repeatMode != PdRepeatMode.OFF) audioAmber else MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = if (playbackState.repeatMode != PdRepeatMode.OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -398,22 +385,22 @@ fun PdAudioPlayerView(
                 FilledTonalButton(
                     onClick = { showSpeedSleep = true },
                     colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = audioViolet.copy(alpha = 0.2f),
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
                         contentColor = MaterialTheme.colorScheme.onSurface
                     )
                 ) {
-                    Icon(Icons.Default.Speed, contentDescription = null, tint = audioViolet, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Speed, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("${"%.2f".format(playbackState.playbackSpeed)}x")
                 }
                 FilledTonalButton(
                     onClick = { showSpeedSleep = true },
                     colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = audioAmber.copy(alpha = 0.18f),
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
                         contentColor = MaterialTheme.colorScheme.onSurface
                     )
                 ) {
-                    Icon(Icons.Default.Bedtime, contentDescription = null, tint = audioAmber, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Bedtime, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(playbackState.sleepTimerRemainingSec?.let { "${it / 60}m" } ?: "Sleep")
                 }
@@ -421,11 +408,11 @@ fun PdAudioPlayerView(
                     FilledTonalButton(
                         onClick = onOpenEqualizer,
                         colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = audioCoral.copy(alpha = 0.18f),
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
                             contentColor = MaterialTheme.colorScheme.onSurface
                         )
                     ) {
-                        Icon(Icons.Default.Equalizer, contentDescription = null, tint = audioCoral, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.Equalizer, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("EQ")
                     }

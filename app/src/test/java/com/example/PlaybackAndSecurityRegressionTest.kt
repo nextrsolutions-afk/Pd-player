@@ -18,6 +18,7 @@ import com.example.domain.model.PersonalFileCategory
 import com.example.domain.model.PersonalFileItem
 import com.example.ui.viewmodel.PdPlayerViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -169,5 +170,70 @@ class PlaybackAndSecurityRegressionTest {
         }
         assertTrue(app.container.hasExplicitDecoderOverride)
         assertEquals(DecoderMode.SOFTWARE, app.container.activeDecoderMode)
+    }
+
+    @Test
+    fun `FileOperationsManager rolls back staged Trash copy when underlying URI delete fails`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<PdPlayerApplication>()
+        val db = Room.inMemoryDatabaseBuilder(app, PdPlayerDatabase::class.java).allowMainThreadQueries().build()
+        val fileOps = FileOperationsManager(app, db.recentlyDeletedDao())
+
+        val srcFile = File(app.cacheDir, "rollback_trash_test.mp4").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+        val authority = "com.example.test.roprovider"
+        val roProvider = object : android.content.ContentProvider() {
+            override fun onCreate() = true
+            override fun query(
+                uri: Uri,
+                projection: Array<out String>?,
+                selection: String?,
+                selectionArgs: Array<out String>?,
+                sortOrder: String?
+            ): android.database.Cursor? = null
+            override fun getType(uri: Uri) = "video/mp4"
+            override fun insert(uri: Uri, values: android.content.ContentValues?): Uri? = null
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int {
+                throw UnsupportedOperationException("Simulated provider delete failure")
+            }
+            override fun update(uri: Uri, values: android.content.ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
+            override fun openFile(uri: Uri, mode: String): android.os.ParcelFileDescriptor =
+                android.os.ParcelFileDescriptor.open(srcFile, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+        }
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(authority, roProvider)
+
+        val itemUri = Uri.parse("content://$authority/video/1")
+        val item = MediaItemModel(
+            id = 55L,
+            uri = itemUri,
+            title = "rollback_trash_test",
+            displayName = "rollback_trash_test.mp4",
+            mediaType = MediaType.VIDEO,
+            folderName = "Cache",
+            folderPath = srcFile.parent.orEmpty(),
+            absolutePath = srcFile.absolutePath,
+            durationMs = 1000L,
+            sizeBytes = srcFile.length(),
+            dateAddedSec = 1L
+        )
+        val outcome = fileOps.moveToTrashOrDelete(item, keepRecoveryCopy = true)
+        assertTrue(outcome is com.example.data.local.scanner.DeleteOutcome.Failed)
+        assertTrue("Staged trash DB entry must be rolled back", db.recentlyDeletedDao().getRecentlyDeleted().first().isEmpty())
+        val trashDir = File(app.filesDir, "recently_deleted")
+        val leakedFiles = trashDir.listFiles()?.filter { it.name.contains("rollback_trash_test") }.orEmpty()
+        assertTrue("Staged trash file must be deleted on rollback", leakedFiles.isEmpty())
+
+        srcFile.delete()
+        db.close()
+    }
+
+    @Test
+    fun `PlaybackController setAudioOnlyMode sets deterministic state without toggling back`() {
+        val app = ApplicationProvider.getApplicationContext<PdPlayerApplication>()
+        val controller = app.container.playbackController
+        controller.setAudioOnlyMode(true)
+        assertTrue(controller.uiState.value.audioOnlyMode)
+        controller.setAudioOnlyMode(false)
+        assertFalse(controller.uiState.value.audioOnlyMode)
+        controller.setAudioOnlyMode(false)
+        assertFalse(controller.uiState.value.audioOnlyMode)
     }
 }

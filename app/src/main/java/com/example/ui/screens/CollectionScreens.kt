@@ -90,7 +90,6 @@ fun FoldersScreen(
         if (folders.isEmpty()) {
             BoxEmptyMessage("No folders discovered yet. Use Browse SAF to pick any directory.")
         } else {
-            val accents = LocalPdAccents.current
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 300.dp),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 100.dp),
@@ -102,7 +101,7 @@ fun FoldersScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
-                            .border(1.dp, accents.amber.accent.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
                             .clickable { onFolderClick(folder) },
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -115,13 +114,13 @@ fun FoldersScreen(
                                 modifier = Modifier
                                     .size(44.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(accents.amber.container),
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     Icons.Default.Folder,
                                     contentDescription = null,
-                                    tint = accents.amber.accent,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(26.dp)
                                 )
                             }
@@ -131,7 +130,7 @@ fun FoldersScreen(
                                 Text(
                                     text = "${folder.videoCount} videos • ${folder.audioCount} audio • ${FormatUtils.formatSize(folder.totalSizeBytes)}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = accents.amber.accent
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -208,7 +207,6 @@ fun PlaylistsScreen(
         if (playlists.isEmpty()) {
             BoxEmptyMessage("No playlists yet. Tap New to organize your videos and music.")
         } else {
-            val accents = LocalPdAccents.current
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 300.dp),
                 contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 100.dp),
@@ -220,7 +218,7 @@ fun PlaylistsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
-                            .border(1.dp, accents.emerald.accent.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
                             .clickable { onOpenPlaylist(pl) },
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -233,20 +231,20 @@ fun PlaylistsScreen(
                                 modifier = Modifier
                                     .size(42.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(accents.emerald.container),
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     Icons.AutoMirrored.Filled.PlaylistPlay,
                                     contentDescription = null,
-                                    tint = accents.emerald.accent,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(26.dp)
                                 )
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(pl.name, style = MaterialTheme.typography.titleMedium)
-                                Text("${pl.itemCount} items", style = MaterialTheme.typography.bodySmall, color = accents.emerald.accent)
+                                Text("${pl.itemCount} items", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             IconButton(onClick = { renaming = pl }) {
                                 Icon(Icons.Default.DriveFileRenameOutline, contentDescription = "Rename playlist")
@@ -387,7 +385,6 @@ fun FavoritesScreen(
         if (favorites.isEmpty()) {
             BoxEmptyMessage("No favorites yet. Tap the heart icon in any media menu to star your top picks.")
         } else {
-            val accents = LocalPdAccents.current
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 300.dp),
                 contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 100.dp),
@@ -399,7 +396,7 @@ fun FavoritesScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
-                            .border(1.dp, accents.coral.accent.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
                             .clickable { onPlayFavorite(fav) },
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -409,10 +406,10 @@ fun FavoritesScreen(
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(accents.coral.container),
+                                    .background(MaterialTheme.colorScheme.tertiaryContainer),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.Favorite, contentDescription = null, tint = accents.coral.accent)
+                                Icon(Icons.Default.Favorite, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -420,7 +417,7 @@ fun FavoritesScreen(
                                 Text(
                                     "${fav.mediaType} • ${FormatUtils.formatDuration(fav.durationMs)} • ${FormatUtils.formatSize(fav.sizeBytes)}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = accents.coral.accent
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             IconButton(onClick = { onRemoveFavorite(fav) }) {

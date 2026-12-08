@@ -115,6 +115,27 @@ class PlaybackController(
                 SessionCommand(PdPlaybackService.ACTION_SET_SEEK_EXACT, Bundle.EMPTY),
                 Bundle().apply { putBoolean(PdPlaybackService.EXTRA_EXACT, exact) }
             )
+        },
+        onApplyExternalDecoderMode = { mode, seekPosMs, shouldPlay, reprepare ->
+            val appMode = mode.toApp()
+            container.hasExplicitDecoderOverride = true
+            container.activeDecoderMode = appMode
+            container.resetVideoDecoderTelemetrySwitching()
+            val mc = mediaController
+            if (mc != null && mc.isConnected) {
+                mc.sendCustomCommand(
+                    SessionCommand(PdPlaybackService.ACTION_SET_DECODER_MODE, Bundle.EMPTY),
+                    Bundle().apply {
+                        putString(PdPlaybackService.EXTRA_DECODER_MODE, appMode.name)
+                        putLong(PdPlaybackService.EXTRA_SEEK_POS_MS, seekPosMs)
+                        putBoolean(PdPlaybackService.EXTRA_SHOULD_PLAY, shouldPlay)
+                        putBoolean(PdPlaybackService.EXTRA_REPREPARE, reprepare)
+                    }
+                )
+                reprepare
+            } else {
+                false
+            }
         }
     )
 
@@ -276,6 +297,7 @@ class PlaybackController(
                     effectiveSpeed = effectiveSpeed,
                     effectiveAspect = effectiveAspect,
                     effectiveDecoder = effectiveDecoder,
+                    hasSavedDecoder = savedSettings != null,
                     effectiveDelay = effectiveDelay,
                     effectiveRotation = effectiveRotation,
                     extSubUri = extSubUri,
@@ -292,7 +314,7 @@ class PlaybackController(
             queue.forEach { itemsByUri[it.uri.toString()] = it }
             itemsByUri[itemUriStr] = item
 
-            container.hasExplicitDecoderOverride = true
+            container.hasExplicitDecoderOverride = prepared.hasSavedDecoder
             container.activeDecoderMode = prepared.effectiveDecoder
             coreController.setAutoPlayNext(prepared.autoPlayNext)
             coreController.setBatterySaverMode(prepared.batterySaverMode)
@@ -336,6 +358,7 @@ class PlaybackController(
         val effectiveSpeed: Float,
         val effectiveAspect: AspectRatioMode,
         val effectiveDecoder: DecoderMode,
+        val hasSavedDecoder: Boolean,
         val effectiveDelay: Long,
         val effectiveRotation: Int,
         val extSubUri: Uri?,
@@ -391,6 +414,11 @@ class PlaybackController(
     }
 
     fun toggleAudioOnlyMode() = coreController.toggleAudioOnlyMode()
+
+    fun setAudioOnlyMode(enabled: Boolean) {
+        coreController.setAudioOnlyMode(enabled)
+        _uiState.value = _uiState.value.copy(audioOnlyMode = enabled)
+    }
 
     fun setDecoderMode(mode: DecoderMode) {
         container.hasExplicitDecoderOverride = true

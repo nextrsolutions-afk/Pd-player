@@ -350,15 +350,8 @@ private fun SettingsOverviewList(
     onNavigateBackupRestore: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val accents = LocalPdAccents.current
-    fun accentForCategory(cat: SettingsCategory): PdAccentPair = when (cat) {
-        SettingsCategory.PLAYBACK -> accents.cyan
-        SettingsCategory.GESTURES -> accents.violet
-        SettingsCategory.SUBTITLES -> accents.amber
-        SettingsCategory.APPEARANCE -> accents.coral
-        SettingsCategory.PRIVACY -> accents.sky
-        SettingsCategory.NETWORK_DIAGNOSTICS -> accents.emerald
-    }
+    val unifiedAccent = PdAccentPair(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer)
+    fun accentForCategory(@Suppress("UNUSED_PARAMETER") cat: SettingsCategory): PdAccentPair = unifiedAccent
 
     val q = searchQuery.trim().lowercase()
     val playerGroup = listOf(
@@ -415,9 +408,7 @@ private fun SettingsOverviewList(
                         .fillMaxWidth()
                         .border(
                             width = 1.dp,
-                            brush = Brush.linearGradient(
-                                listOf(accents.cyan.accent.copy(alpha = 0.55f), accents.coral.accent.copy(alpha = 0.55f))
-                            ),
+                            color = MaterialTheme.colorScheme.outlineVariant,
                             shape = RoundedCornerShape(18.dp)
                         ),
                     shape = RoundedCornerShape(18.dp),
@@ -434,14 +425,10 @@ private fun SettingsOverviewList(
                                 modifier = Modifier
                                     .size(44.dp)
                                     .clip(CircleShape)
-                                    .background(
-                                        Brush.linearGradient(
-                                            listOf(accents.cyan.accent, accents.violet.accent, accents.coral.accent)
-                                        )
-                                    ),
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.Person, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(24.dp))
                             }
                             Column {
                                 Text("My Library & Preferences", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -460,13 +447,13 @@ private fun SettingsOverviewList(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            MeColoredChip("Files", Icons.Default.FolderOpen, accents.sky, onNavigateFiles, "me_files_chip")
-                            MeColoredChip("Videos", Icons.Default.VideoLibrary, accents.cyan, onNavigateVideos, "me_videos_chip")
-                            MeColoredChip("Folders", Icons.Default.Folder, accents.amber, onNavigateFolders, "me_folders_chip")
-                            MeColoredChip("Playlists", Icons.AutoMirrored.Filled.PlaylistPlay, accents.emerald, onNavigatePlaylists, "me_playlists_chip")
-                            MeColoredChip("Favorites", Icons.Default.Favorite, accents.coral, onNavigateFavorites, "me_favorites_chip")
-                            MeColoredChip("Storage", Icons.Default.SdStorage, accents.violet, onNavigateStorage, "me_storage_chip")
-                            MeColoredChip("Backup", Icons.Default.Backup, accents.emerald, onNavigateBackupRestore, "me_backup_chip")
+                            MeColoredChip("Files", Icons.Default.FolderOpen, unifiedAccent, onNavigateFiles, "me_files_chip")
+                            MeColoredChip("Videos", Icons.Default.VideoLibrary, unifiedAccent, onNavigateVideos, "me_videos_chip")
+                            MeColoredChip("Folders", Icons.Default.Folder, unifiedAccent, onNavigateFolders, "me_folders_chip")
+                            MeColoredChip("Playlists", Icons.AutoMirrored.Filled.PlaylistPlay, unifiedAccent, onNavigatePlaylists, "me_playlists_chip")
+                            MeColoredChip("Favorites", Icons.Default.Favorite, unifiedAccent, onNavigateFavorites, "me_favorites_chip")
+                            MeColoredChip("Storage", Icons.Default.SdStorage, unifiedAccent, onNavigateStorage, "me_storage_chip")
+                            MeColoredChip("Backup", Icons.Default.Backup, unifiedAccent, onNavigateBackupRestore, "me_backup_chip")
                         }
                     }
                 }
@@ -494,7 +481,7 @@ private fun SettingsOverviewList(
                         title = "Audio Enhancement & Equalizer",
                         summary = "Preset: ${preferences.audioFx.presetName} • Boost ${preferences.audioFx.volumeBoostPercent}%",
                         icon = Icons.Default.Equalizer,
-                        accentPair = accents.emerald,
+                        accentPair = unifiedAccent,
                         selected = false,
                         testTag = "settings_category_audio",
                         onClick = onNavigateEqualizer
@@ -535,12 +522,12 @@ private fun MeColoredChip(
         onClick = onClick,
         label = { Text(label, fontWeight = FontWeight.Medium) },
         colors = AssistChipDefaults.assistChipColors(
-            containerColor = accentPair.container.copy(alpha = 0.78f),
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
             labelColor = MaterialTheme.colorScheme.onSurface
         ),
         border = AssistChipDefaults.assistChipBorder(
             enabled = true,
-            borderColor = accentPair.accent.copy(alpha = 0.4f)
+            borderColor = MaterialTheme.colorScheme.outlineVariant
         ),
         leadingIcon = {
             Icon(icon, contentDescription = null, tint = accentPair.accent, modifier = Modifier.size(16.dp))

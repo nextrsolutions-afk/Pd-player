@@ -322,7 +322,7 @@ private fun SampleRoot(
                 onCancelSleepTimer = controller::cancelSleepTimer,
                 onJumpQueue = controller::jumpToQueueIndex,
                 onSwitchToVideo = {
-                    controller.toggleAudioOnlyMode()
+                    controller.setAudioOnlyMode(false)
                     currentScreen = SampleScreen.VIDEO_PLAYER
                 }
             )

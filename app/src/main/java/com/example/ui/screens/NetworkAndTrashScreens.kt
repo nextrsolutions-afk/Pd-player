@@ -137,7 +137,7 @@ fun NetworkStreamScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, accents.sky.accent.copy(alpha = 0.28f), RoundedCornerShape(18.dp)),
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp)),
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
@@ -150,10 +150,10 @@ fun NetworkStreamScreen(
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(accents.sky.container),
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.Link, contentDescription = null, tint = accents.sky.accent)
+                                Icon(Icons.Default.Link, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
                             }
                             Spacer(Modifier.width(10.dp))
                             Text("Play Network Media URL", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -211,7 +211,7 @@ fun NetworkStreamScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, accents.emerald.accent.copy(alpha = 0.34f), RoundedCornerShape(18.dp)),
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp)),
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                 ) {
@@ -230,11 +230,14 @@ fun NetworkStreamScreen(
                                     modifier = Modifier
                                         .size(38.dp)
                                         .clip(RoundedCornerShape(11.dp))
-                                        .background(accents.emerald.container)
-                                        .border(1.dp, accents.emerald.accent.copy(alpha = 0.35f), RoundedCornerShape(11.dp)),
+                                        .background(if (wifiState.isRunning) accents.emerald.container else MaterialTheme.colorScheme.primaryContainer),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.Wifi, contentDescription = null, tint = accents.emerald.accent)
+                                    Icon(
+                                        Icons.Default.Wifi,
+                                        contentDescription = null,
+                                        tint = if (wifiState.isRunning) accents.emerald.accent else MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 Column {
@@ -257,8 +260,8 @@ fun NetworkStreamScreen(
                                 }
                             },
                             colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = if (wifiState.isRunning) MaterialTheme.colorScheme.errorContainer else accents.emerald.container,
-                                contentColor = if (wifiState.isRunning) MaterialTheme.colorScheme.error else accents.emerald.accent
+                                containerColor = if (wifiState.isRunning) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = if (wifiState.isRunning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onPrimaryContainer
                             ),
                             modifier = Modifier.fillMaxWidth().testTag("wifi_server_toggle_btn")
                         ) {

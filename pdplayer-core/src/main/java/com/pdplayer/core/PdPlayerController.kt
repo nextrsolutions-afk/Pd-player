@@ -55,7 +55,8 @@ class PdPlayerController(
     context: Context,
     private val config: PdPlayerConfig = PdPlayerConfig(),
     private val externalPlayerProvider: (suspend () -> Player)? = null,
-    private val onSetExactSeekMode: ((Boolean) -> Unit)? = null
+    private val onSetExactSeekMode: ((Boolean) -> Unit)? = null,
+    private val onApplyExternalDecoderMode: ((mode: PdDecoderMode, seekPosMs: Long, shouldPlay: Boolean, reprepare: Boolean) -> Boolean)? = null
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -415,15 +416,15 @@ class PdPlayerController(
         val backBufferMs = if (config.lowMemoryMode) {
             config.backBufferDurationMs.coerceAtMost(5_000)
         } else {
-            config.backBufferDurationMs
+            config.backBufferDurationMs.coerceAtLeast(12_000)
         }
-        val targetBufferBytes = if (config.lowMemoryMode) 24 * 1024 * 1024 else 64 * 1024 * 1024
+        val targetBufferBytes = if (config.lowMemoryMode) 36 * 1024 * 1024 else 112 * 1024 * 1024
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                if (config.lowMemoryMode) 6_000 else 10_000,
-                if (config.lowMemoryMode) 18_000 else 32_000,
-                500,
-                1_000
+                if (config.lowMemoryMode) 8_000 else 15_000,
+                if (config.lowMemoryMode) 22_000 else 45_000,
+                1_000,
+                2_000
             )
             .setTargetBufferBytes(targetBufferBytes)
             .setPrioritizeTimeOverSizeThresholds(false)
@@ -778,6 +779,7 @@ class PdPlayerController(
         withManagedOrExternalPlayer { p ->
             if (index in 0 until p.mediaItemCount) {
                 p.seekTo(index, 0L)
+                p.playWhenReady = true
                 p.play()
             }
         }
@@ -852,10 +854,15 @@ class PdPlayerController(
         _state.update { it.copy(audioOnlyMode = !it.audioOnlyMode) }
     }
 
+    fun setAudioOnlyMode(enabled: Boolean) {
+        _state.update { it.copy(audioOnlyMode = enabled) }
+    }
+
     fun setDecoderMode(mode: PdDecoderMode) {
         activeDecoderMode = mode
         resetDecoderTelemetrySwitching()
         val hadError = _state.value.error != null
+        val savedPos = _state.value.positionMs.coerceAtLeast(0L)
         _state.update {
             it.copy(
                 decoderMode = mode,
@@ -866,8 +873,30 @@ class PdPlayerController(
             )
         }
         withManagedOrExternalPlayer { p ->
-            val pos = p.currentPosition.coerceAtLeast(0L)
+            val pos = p.currentPosition.takeIf { it > 0L } ?: savedPos
             val shouldPlay = p.isPlaying || p.playWhenReady || hadError || p.playerError != null
+            val hasItems = p.mediaItemCount > 0
+            if (!ownsPlayerInstance && onApplyExternalDecoderMode?.invoke(mode, pos, shouldPlay, hasItems) == true) {
+                return@withManagedOrExternalPlayer
+            }
+            if (!hasItems) {
+                _state.value.currentItem?.let { current ->
+                    playMedia(
+                        item = current,
+                        queue = _state.value.queue.ifEmpty { listOf(current) },
+                        startPositionMs = pos,
+                        audioOnly = _state.value.audioOnlyMode,
+                        externalSubtitleUri = _state.value.externalSubtitleUri,
+                        subtitleDelayMs = _state.value.subtitleDelayMs,
+                        autoPlay = shouldPlay,
+                        playbackSpeed = _state.value.playbackSpeed,
+                        aspectRatioMode = _state.value.aspectRatioMode,
+                        decoderMode = mode,
+                        rotationDegrees = _state.value.rotationDegrees
+                    )
+                }
+                return@withManagedOrExternalPlayer
+            }
             p.stop()
             p.prepare()
             if (pos > 0L) p.seekTo(pos)
@@ -877,6 +906,7 @@ class PdPlayerController(
     }
 
     fun retry() {
+        val savedPos = _state.value.positionMs.coerceAtLeast(0L)
         _state.update {
             it.copy(
                 error = null,
@@ -885,7 +915,25 @@ class PdPlayerController(
             )
         }
         withManagedOrExternalPlayer { p ->
-            val pos = p.currentPosition.coerceAtLeast(0L)
+            if (p.mediaItemCount == 0) {
+                _state.value.currentItem?.let { current ->
+                    playMedia(
+                        item = current,
+                        queue = _state.value.queue.ifEmpty { listOf(current) },
+                        startPositionMs = savedPos,
+                        audioOnly = _state.value.audioOnlyMode,
+                        externalSubtitleUri = _state.value.externalSubtitleUri,
+                        subtitleDelayMs = _state.value.subtitleDelayMs,
+                        autoPlay = true,
+                        playbackSpeed = _state.value.playbackSpeed,
+                        aspectRatioMode = _state.value.aspectRatioMode,
+                        decoderMode = _state.value.decoderMode,
+                        rotationDegrees = _state.value.rotationDegrees
+                    )
+                }
+                return@withManagedOrExternalPlayer
+            }
+            val pos = p.currentPosition.takeIf { it > 0L } ?: savedPos
             p.prepare()
             if (pos > 0L) p.seekTo(pos)
             p.playWhenReady = true

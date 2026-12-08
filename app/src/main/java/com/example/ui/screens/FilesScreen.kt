@@ -313,7 +313,7 @@ fun FilesScreen(
                     Text(
                         text = "Showing folder items",
                         style = MaterialTheme.typography.labelMedium,
-                        color = accents.cyan.accent
+                        color = MaterialTheme.colorScheme.primary
                     )
                     TextButton(onClick = { selectedFolderPath = null }) {
                         Text("Clear Folder Filter")
@@ -349,7 +349,7 @@ fun FilesScreen(
                                         Text("${folder.fileCount} files • ${FormatUtils.formatSize(folder.totalSizeBytes)}")
                                     },
                                     leadingContent = {
-                                        Icon(Icons.Default.Folder, contentDescription = null, tint = accents.amber.accent)
+                                        Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                     }
                                 )
                             }
@@ -767,10 +767,10 @@ private fun PersonalFileThumb(
                 modifier = modifier
             )
         }
-        PersonalFileCategory.AUDIO -> Icon(Icons.Default.AudioFile, contentDescription = null, tint = accents.violet.accent, modifier = Modifier.size(28.dp))
-        PersonalFileCategory.DOWNLOADS -> Icon(Icons.Default.Download, contentDescription = null, tint = accents.emerald.accent, modifier = Modifier.size(28.dp))
-        PersonalFileCategory.DOCUMENTS -> Icon(Icons.Default.Description, contentDescription = null, tint = accents.amber.accent, modifier = Modifier.size(28.dp))
-        else -> Icon(Icons.Default.VideoFile, contentDescription = null, tint = accents.cyan.accent, modifier = Modifier.size(28.dp))
+        PersonalFileCategory.AUDIO -> Icon(Icons.Default.AudioFile, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+        PersonalFileCategory.DOWNLOADS -> Icon(Icons.Default.Download, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+        PersonalFileCategory.DOCUMENTS -> Icon(Icons.Default.Description, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(28.dp))
+        else -> Icon(Icons.Default.VideoFile, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
     }
 }
 

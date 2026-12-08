@@ -522,15 +522,6 @@ fun PdPlayerApp(
             return@PdPlayerTheme
         }
 
-        val accents = LocalPdAccents.current
-        fun accentForTab(tag: String): PdAccentPair = when (tag) {
-            "nav_home" -> accents.cyan
-            "nav_audio" -> accents.violet
-            "nav_transfer" -> accents.emerald
-            "nav_me" -> accents.coral
-            else -> accents.cyan
-        }
-
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useRail = maxWidth >= 600.dp && !isFullScreenPlayer
 
@@ -541,7 +532,6 @@ fun PdPlayerApp(
                     ) {
                         MAIN_TABS.forEach { tab ->
                             val selected = currentDest?.hasRoute(tab.route::class) == true
-                            val pair = accentForTab(tab.tag)
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = {
@@ -553,9 +543,9 @@ fun PdPlayerApp(
                                 icon = { Icon(tab.icon, contentDescription = tab.label) },
                                 label = { Text(tab.label) },
                                 colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = pair.accent,
-                                    selectedTextColor = pair.accent,
-                                    indicatorColor = pair.container
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer
                                 ),
                                 modifier = Modifier.testTag(tab.tag)
                             )
@@ -594,17 +584,13 @@ fun PdPlayerApp(
                                                 modifier = Modifier
                                                     .size(30.dp)
                                                     .clip(RoundedCornerShape(9.dp))
-                                                    .background(
-                                                        Brush.linearGradient(
-                                                            listOf(accents.cyan.accent, accents.violet.accent, accents.coral.accent)
-                                                        )
-                                                    ),
+                                                    .background(MaterialTheme.colorScheme.primary),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Default.PlayArrow,
                                                     contentDescription = null,
-                                                    tint = Color.White,
+                                                    tint = MaterialTheme.colorScheme.onPrimary,
                                                     modifier = Modifier.size(18.dp)
                                                 )
                                             }
@@ -630,14 +616,13 @@ fun PdPlayerApp(
                                             modifier = Modifier
                                                 .size(34.dp)
                                                 .clip(RoundedCornerShape(10.dp))
-                                                .background(accents.cyan.container.copy(alpha = 0.75f))
-                                                .border(1.dp, accents.cyan.accent.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+                                                .background(MaterialTheme.colorScheme.surfaceVariant),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Settings,
                                                 contentDescription = "Settings",
-                                                tint = accents.cyan.accent,
+                                                tint = MaterialTheme.colorScheme.onSurface,
                                                 modifier = Modifier.size(19.dp)
                                             )
                                         }
@@ -1149,7 +1134,7 @@ fun PdPlayerApp(
                                 onCancelSleepTimer = { viewModel.playbackController.cancelSleepTimer() },
                                 onJumpQueue = { viewModel.playbackController.jumpToQueueIndex(it) },
                                 onSwitchToVideo = {
-                                    viewModel.playbackController.toggleAudioOnlyMode()
+                                    viewModel.playbackController.setAudioOnlyMode(false)
                                     navController.navigate(PdRoute.VideoPlayer) {
                                         popUpTo(PdRoute.AudioPlayer) { inclusive = true }
                                     }
@@ -1499,7 +1484,6 @@ private fun PdBottomNavBar(
     isSelected: (NavTab) -> Boolean,
     onSelect: (NavTab) -> Unit
 ) {
-    val accents = LocalPdAccents.current
     Surface(
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 8.dp,
@@ -1517,15 +1501,8 @@ private fun PdBottomNavBar(
             ) {
                 tabs.forEach { tab ->
                     val selected = isSelected(tab)
-                    val pair = when (tab.tag) {
-                        "nav_home" -> accents.cyan
-                        "nav_audio" -> accents.violet
-                        "nav_transfer" -> accents.emerald
-                        "nav_me" -> accents.coral
-                        else -> accents.cyan
-                    }
-                    val bg = if (selected) pair.container else MaterialTheme.colorScheme.surface
-                    val fg = if (selected) pair.accent else MaterialTheme.colorScheme.onSurfaceVariant
+                    val bg = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f) else MaterialTheme.colorScheme.surface
+                    val fg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
 
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1535,15 +1512,6 @@ private fun PdBottomNavBar(
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(14.dp))
                             .background(bg)
-                            .then(
-                                if (selected) {
-                                    Modifier.border(
-                                        width = 1.dp,
-                                        color = pair.accent.copy(alpha = 0.42f),
-                                        shape = RoundedCornerShape(14.dp)
-                                    )
-                                } else Modifier
-                            )
                             .clickable { onSelect(tab) }
                             .padding(horizontal = 4.dp, vertical = 6.dp)
                             .testTag(tab.tag)

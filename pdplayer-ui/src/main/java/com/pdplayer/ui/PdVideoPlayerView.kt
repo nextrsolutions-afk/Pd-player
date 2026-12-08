@@ -241,13 +241,9 @@ private enum class PlayerOrientationLock(val label: String) {
     PORTRAIT("Portrait")
 }
 
-private object MxPlayerColors {
-    val Cyan = Color(0xFF00E5FF)
-    val Violet = Color(0xFFA78BFA)
-    val Emerald = Color(0xFF34D399)
-    val Amber = Color(0xFFFBBF24)
-    val Coral = Color(0xFFFF5277)
-    val Sky = Color(0xFF38BDF8)
+private object StudioHudColors {
+    val BrightnessAmber = Color(0xFFFBBF24)
+    val WarningAmber = Color(0xFFF59E0B)
 }
 
 fun Context.findComponentActivity(): ComponentActivity? {
@@ -1054,7 +1050,7 @@ fun PdVideoPlayerView(
             }
         }
 
-        // MX-style Side Vertical Brightness Meter (Left Edge)
+        // Side Vertical Brightness Meter (Left Edge)
         AnimatedVisibility(
             visible = !isInPipMode && isBrightnessHud,
             enter = fadeIn(tween(120)),
@@ -1066,13 +1062,13 @@ fun PdVideoPlayerView(
             MxVerticalLevelHud(
                 icon = Icons.Default.BrightnessHigh,
                 level = brightnessLevel,
-                accentColor = MxPlayerColors.Amber,
+                accentColor = StudioHudColors.BrightnessAmber,
                 label = "${(brightnessLevel * 100).toInt()}%",
                 modifier = Modifier.testTag("brightness_hud")
             )
         }
 
-        // MX-style Side Vertical Volume Meter (Right Edge)
+        // Side Vertical Volume Meter (Right Edge)
         AnimatedVisibility(
             visible = !isInPipMode && isVolumeHud,
             enter = fadeIn(tween(120)),
@@ -1084,13 +1080,13 @@ fun PdVideoPlayerView(
             MxVerticalLevelHud(
                 icon = if (volumeLevel <= 0.01f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                 level = volumeLevel,
-                accentColor = MxPlayerColors.Sky,
+                accentColor = MaterialTheme.colorScheme.primary,
                 label = "${(volumeLevel * 100).toInt()}%",
                 modifier = Modifier.testTag("volume_hud")
             )
         }
 
-        // MX-style Double-Tap Seek Feedback Overlay (Left / Right)
+        // Double-Tap Seek Feedback Overlay (Left / Right)
         AnimatedVisibility(
             visible = !isInPipMode && doubleTapSeekIndicator != null,
             enter = fadeIn(tween(100)),
@@ -1101,12 +1097,12 @@ fun PdVideoPlayerView(
         ) {
             val isForward = doubleTapSeekIndicator?.first == true
             val sec = doubleTapSeekIndicator?.second ?: 10
-            val seekAccent = if (isForward) MxPlayerColors.Cyan else MxPlayerColors.Amber
+            val seekAccent = MaterialTheme.colorScheme.primary
             Surface(
                 color = Color.Black.copy(alpha = 0.72f),
                 shape = RoundedCornerShape(28.dp),
                 modifier = Modifier
-                    .border(1.dp, seekAccent.copy(alpha = 0.55f), RoundedCornerShape(28.dp))
+                    .border(1.dp, seekAccent.copy(alpha = 0.5f), RoundedCornerShape(28.dp))
                     .testTag("double_tap_seek_hud")
             ) {
                 Row(
@@ -1130,7 +1126,7 @@ fun PdVideoPlayerView(
             }
         }
 
-        // MX-style Top Floating Pill for Long-Press Speed Boost
+        // Top Floating Pill for Long-Press Speed Boost
         val activeTempSpeed = playbackState.temporarySpeedMultiplier
             ?: if (isLongPressBoost) uiConfig.gestures.longPressSpeedMultiplier else null
         AnimatedVisibility(
@@ -1147,7 +1143,7 @@ fun PdVideoPlayerView(
                 color = Color.Black.copy(alpha = 0.82f),
                 shape = CircleShape,
                 modifier = Modifier
-                    .border(1.dp, MxPlayerColors.Violet.copy(alpha = 0.75f), CircleShape)
+                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f), CircleShape)
                     .testTag("long_press_speed_hud")
             ) {
                 Row(
@@ -1155,7 +1151,7 @@ fun PdVideoPlayerView(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(Icons.Default.FastForward, contentDescription = null, tint = MxPlayerColors.Violet, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.FastForward, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                     Text(
                         text = "${"%.2f".format(shownMult).trimEnd('0').trimEnd('.')}x Hold Speed",
                         color = Color.White,
@@ -1183,7 +1179,7 @@ fun PdVideoPlayerView(
                 color = Color.Black.copy(alpha = 0.85f),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
-                    .border(1.dp, MxPlayerColors.Cyan.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
                     .testTag("frame_step_hud")
             ) {
                 Column(
@@ -1349,7 +1345,7 @@ fun PdVideoPlayerView(
                         }
                     }
 
-                    // Clickable MX-style HW/SW Decoder Switch Pill
+                    // Clickable HW/SW Decoder Switch Pill
                     val activeDecoderLabel = when {
                         playbackState.decoderMode == PdDecoderMode.SOFTWARE -> "SW"
                         playbackState.decoderMode == PdDecoderMode.HARDWARE -> "HW"
@@ -1358,15 +1354,15 @@ fun PdVideoPlayerView(
                         else -> "AUTO"
                     }
                     val isSw = activeDecoderLabel == "SW"
-                    val decoderColor = if (isSw) MxPlayerColors.Amber else MxPlayerColors.Cyan
+                    val decoderColor = if (isSw) StudioHudColors.WarningAmber else MaterialTheme.colorScheme.primary
                     Surface(
-                        color = decoderColor.copy(alpha = 0.22f),
+                        color = decoderColor.copy(alpha = 0.18f),
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier
                             .padding(end = 2.dp)
                             .border(
                                 width = 1.dp,
-                                color = decoderColor,
+                                color = decoderColor.copy(alpha = 0.85f),
                                 shape = RoundedCornerShape(8.dp)
                             )
                             .clip(RoundedCornerShape(8.dp))
@@ -1396,20 +1392,20 @@ fun PdVideoPlayerView(
                         onClick = { bumpInteraction(); showTrackSheet = true },
                         modifier = Modifier.testTag("player_tracks_button")
                     ) {
-                        Icon(Icons.Default.Audiotrack, contentDescription = "Audio & Decoder", tint = MxPlayerColors.Violet)
+                        Icon(Icons.Default.Audiotrack, contentDescription = "Audio & Decoder", tint = Color.White)
                     }
                     IconButton(
                         onClick = { bumpInteraction(); showSubtitleSheet = true },
                         modifier = Modifier.testTag("player_subtitles_button")
                     ) {
-                        Icon(Icons.Default.Subtitles, contentDescription = "Subtitles", tint = MxPlayerColors.Emerald)
+                        Icon(Icons.Default.Subtitles, contentDescription = "Subtitles", tint = Color.White)
                     }
                     if (uiConfig.toolbarShowAudioOnly) {
                         IconButton(
                             onClick = { bumpInteraction(); onToggleAudioOnly() },
                             modifier = Modifier.testTag("player_audio_only_button")
                         ) {
-                            Icon(Icons.Default.Headphones, contentDescription = "Audio-only mode", tint = MxPlayerColors.Sky)
+                            Icon(Icons.Default.Headphones, contentDescription = "Audio-only mode", tint = Color.White)
                         }
                     }
                     if (uiConfig.toolbarShowPip && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1432,7 +1428,7 @@ fun PdVideoPlayerView(
                     }
                 }
 
-                // MX-style Center Transport Controls
+                // Center Transport Controls
                 Row(
                     modifier = Modifier.align(Alignment.Center),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1455,7 +1451,7 @@ fun PdVideoPlayerView(
                         },
                         modifier = Modifier.testTag("player_rewind_button")
                     ) {
-                        Icon(Icons.Default.Replay10, contentDescription = "Rewind", tint = MxPlayerColors.Amber, modifier = Modifier.size(34.dp))
+                        Icon(Icons.Default.Replay10, contentDescription = "Rewind", tint = Color.White, modifier = Modifier.size(34.dp))
                     }
                     Surface(
                         onClick = { bumpInteraction(); onTogglePlayPause() },
@@ -1464,10 +1460,8 @@ fun PdVideoPlayerView(
                         modifier = Modifier
                             .size(70.dp)
                             .border(
-                                width = 2.dp,
-                                brush = Brush.linearGradient(
-                                    listOf(MxPlayerColors.Cyan, MxPlayerColors.Violet, MxPlayerColors.Coral)
-                                ),
+                                width = 1.5.dp,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
                                 shape = CircleShape
                             )
                             .testTag("player_play_pause_button")
@@ -1490,7 +1484,7 @@ fun PdVideoPlayerView(
                         },
                         modifier = Modifier.testTag("player_forward_button")
                     ) {
-                        Icon(Icons.Default.Forward10, contentDescription = "Fast forward", tint = MxPlayerColors.Cyan, modifier = Modifier.size(34.dp))
+                        Icon(Icons.Default.Forward10, contentDescription = "Fast forward", tint = Color.White, modifier = Modifier.size(34.dp))
                     }
                     if (isWidePlayer) {
                         IconButton(
@@ -1607,7 +1601,7 @@ fun PdVideoPlayerView(
                             },
                             modifier = Modifier.testTag("player_lock_button")
                         ) {
-                            Icon(Icons.Default.LockOpen, contentDescription = "Lock controls", tint = MxPlayerColors.Sky)
+                            Icon(Icons.Default.LockOpen, contentDescription = "Lock controls", tint = Color.White)
                         }
                         IconButton(
                             onClick = {
@@ -1618,7 +1612,7 @@ fun PdVideoPlayerView(
                             },
                             modifier = Modifier.testTag("player_kids_lock_button")
                         ) {
-                            Icon(Icons.Default.ChildCare, contentDescription = "Kids Lock", tint = MxPlayerColors.Coral)
+                            Icon(Icons.Default.ChildCare, contentDescription = "Kids Lock", tint = Color.White.copy(alpha = 0.88f))
                         }
 
                         // Scrollable Tool Actions
@@ -1629,6 +1623,7 @@ fun PdVideoPlayerView(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            val hudAccent = MaterialTheme.colorScheme.primary
                             // Speed & Sleep Pill
                             val speedHighlight = kotlin.math.abs(playbackState.playbackSpeed - 1.0f) > 0.02f ||
                                 playbackState.sleepTimerRemainingSec != null
@@ -1636,7 +1631,7 @@ fun PdVideoPlayerView(
                                 icon = Icons.Default.Speed,
                                 label = "${"%.2f".format(playbackState.playbackSpeed).trimEnd('0').trimEnd('.')}x",
                                 highlighted = speedHighlight,
-                                accentColor = MxPlayerColors.Violet,
+                                accentColor = hudAccent,
                                 onClick = { bumpInteraction(); showSpeedSheet = true },
                                 modifier = Modifier.testTag("player_speed_button")
                             )
@@ -1646,7 +1641,7 @@ fun PdVideoPlayerView(
                                 icon = Icons.Default.AspectRatio,
                                 label = playbackState.aspectRatioMode.label,
                                 highlighted = playbackState.aspectRatioMode != PdAspectRatioMode.FIT,
-                                accentColor = MxPlayerColors.Emerald,
+                                accentColor = hudAccent,
                                 onClick = {
                                     bumpInteraction()
                                     val all = PdAspectRatioMode.entries
@@ -1667,7 +1662,7 @@ fun PdVideoPlayerView(
                                 icon = orientIcon,
                                 label = orientationLock.label,
                                 highlighted = orientationLock != PlayerOrientationLock.AUTO,
-                                accentColor = MxPlayerColors.Amber,
+                                accentColor = hudAccent,
                                 onClick = {
                                     bumpInteraction()
                                     val all = PlayerOrientationLock.entries
@@ -1692,7 +1687,7 @@ fun PdVideoPlayerView(
                                 onClick = { bumpInteraction(); onRotate90() },
                                 modifier = Modifier.testTag("player_rotate_button")
                             ) {
-                                Icon(Icons.AutoMirrored.Filled.RotateRight, contentDescription = "Rotate video 90°", tint = MxPlayerColors.Cyan)
+                                Icon(Icons.AutoMirrored.Filled.RotateRight, contentDescription = "Rotate video 90°", tint = Color.White)
                             }
 
                             if (onOpenScenes != null && !(playbackState.currentItem?.isPrivate == true)) {
@@ -1700,7 +1695,7 @@ fun PdVideoPlayerView(
                                     icon = Icons.Default.AutoAwesomeMotion,
                                     label = if (sceneCountBadge > 0) "Scenes ($sceneCountBadge)" else "Scenes",
                                     highlighted = sceneCountBadge > 0,
-                                    accentColor = MxPlayerColors.Cyan,
+                                    accentColor = hudAccent,
                                     onClick = { bumpInteraction(); onOpenScenes() },
                                     modifier = Modifier.testTag("player_scenes_button")
                                 )
@@ -1708,7 +1703,7 @@ fun PdVideoPlayerView(
 
                             if (onOpenEqualizer != null) {
                                 IconButton(onClick = { bumpInteraction(); onOpenEqualizer() }) {
-                                    Icon(Icons.Default.Equalizer, contentDescription = "Equalizer", tint = MxPlayerColors.Violet)
+                                    Icon(Icons.Default.Equalizer, contentDescription = "Equalizer", tint = Color.White)
                                 }
                             }
                             if (uiConfig.toolbarShowScreenshot) {

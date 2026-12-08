@@ -150,6 +150,9 @@ class FileOperationsManager(
             try {
                 if (DocumentsContract.isDocumentUri(context, item.uri)) {
                     val deleted = DocumentsContract.deleteDocument(context.contentResolver, item.uri)
+                    if (!deleted) {
+                        stagedTrashId?.let { rollbackStagedTrash(it) }
+                    }
                     return@withContext if (deleted) DeleteOutcome.Deleted else DeleteOutcome.Failed("Document delete rejected")
                 }
                 val rows = context.contentResolver.delete(item.uri, null, null)
@@ -163,6 +166,7 @@ class FileOperationsManager(
                         )
                         DeleteOutcome.RequiresSystemConfirmation(pendingIntent.intentSender, stagedTrashId)
                     } else {
+                        stagedTrashId?.let { rollbackStagedTrash(it) }
                         DeleteOutcome.Failed("Could not delete item")
                     }
                 }

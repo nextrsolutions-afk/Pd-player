@@ -67,14 +67,14 @@ class PdPlaybackService : MediaSessionService() {
         val lowMem = app.container.lowMemoryMode
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                if (lowMem) 6_000 else 10_000,
-                if (lowMem) 18_000 else 32_000,
-                500,
-                1_000
+                if (lowMem) 8_000 else 15_000,
+                if (lowMem) 22_000 else 45_000,
+                1_000,
+                2_000
             )
-            .setTargetBufferBytes(if (lowMem) 24 * 1024 * 1024 else 64 * 1024 * 1024)
+            .setTargetBufferBytes(if (lowMem) 36 * 1024 * 1024 else 112 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(false)
-            .setBackBuffer(if (lowMem) 5_000 else 10_000, true)
+            .setBackBuffer(if (lowMem) 5_000 else 12_000, true)
             .build()
 
         val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
@@ -95,6 +95,7 @@ class PdPlaybackService : MediaSessionService() {
         exoPlayer.pauseAtEndOfMediaItems =
             !app.container.autoPlayNext && exoPlayer.repeatMode != Player.REPEAT_MODE_ONE
 
+        var lastAudioContentType = C.AUDIO_CONTENT_TYPE_MOVIE
         exoPlayer.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 app.container.audioEffectController.attachToSession(
@@ -127,13 +128,17 @@ class PdPlaybackService : MediaSessionService() {
 
                 val isAudio = mediaItem?.mediaMetadata?.extras?.getBoolean("pd_is_audio") == true ||
                     uri?.path?.contains("/audio/") == true
-                exoPlayer.setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setContentType(if (isAudio) C.AUDIO_CONTENT_TYPE_MUSIC else C.AUDIO_CONTENT_TYPE_MOVIE)
-                        .setUsage(C.USAGE_MEDIA)
-                        .build(),
-                    true
-                )
+                val nextContentType = if (isAudio) C.AUDIO_CONTENT_TYPE_MUSIC else C.AUDIO_CONTENT_TYPE_MOVIE
+                if (nextContentType != lastAudioContentType) {
+                    lastAudioContentType = nextContentType
+                    exoPlayer.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setContentType(nextContentType)
+                            .setUsage(C.USAGE_MEDIA)
+                            .build(),
+                        true
+                    )
+                }
             }
         })
 
@@ -196,6 +201,7 @@ class PdPlaybackService : MediaSessionService() {
                 val sessionCommands = base.availableSessionCommands
                     .buildUpon()
                     .add(SessionCommand(ACTION_SET_SEEK_EXACT, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_SET_DECODER_MODE, Bundle.EMPTY))
                     .build()
                 return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                     .setAvailableSessionCommands(sessionCommands)
@@ -209,10 +215,36 @@ class PdPlaybackService : MediaSessionService() {
                 customCommand: SessionCommand,
                 args: Bundle
             ): ListenableFuture<SessionResult> {
-                if (customCommand.customAction == ACTION_SET_SEEK_EXACT) {
-                    val exact = args.getBoolean(EXTRA_EXACT, false)
-                    exoPlayer.setSeekParameters(if (exact) SeekParameters.EXACT else SeekParameters.DEFAULT)
-                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                when (customCommand.customAction) {
+                    ACTION_SET_SEEK_EXACT -> {
+                        val exact = args.getBoolean(EXTRA_EXACT, false)
+                        exoPlayer.setSeekParameters(if (exact) SeekParameters.EXACT else SeekParameters.DEFAULT)
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                    }
+                    ACTION_SET_DECODER_MODE -> {
+                        val modeName = args.getString(EXTRA_DECODER_MODE)
+                        val mode = runCatching {
+                            if (modeName != null) com.example.domain.model.DecoderMode.valueOf(modeName)
+                            else app.container.activeDecoderMode
+                        }.getOrDefault(app.container.activeDecoderMode)
+                        app.container.hasExplicitDecoderOverride = true
+                        app.container.activeDecoderMode = mode
+                        app.container.resetVideoDecoderTelemetrySwitching()
+                        val reprepare = args.getBoolean(EXTRA_REPREPARE, false)
+                        if (reprepare && exoPlayer.mediaItemCount > 0) {
+                            val seekPos = args.getLong(
+                                EXTRA_SEEK_POS_MS,
+                                exoPlayer.currentPosition.coerceAtLeast(0L)
+                            ).coerceAtLeast(0L)
+                            val shouldPlay = args.getBoolean(EXTRA_SHOULD_PLAY, true)
+                            exoPlayer.stop()
+                            exoPlayer.prepare()
+                            if (seekPos > 0L) exoPlayer.seekTo(seekPos)
+                            exoPlayer.playWhenReady = shouldPlay
+                            if (shouldPlay) exoPlayer.play()
+                        }
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                    }
                 }
                 return super.onCustomCommand(session, controller, customCommand, args)
             }
@@ -271,5 +303,10 @@ class PdPlaybackService : MediaSessionService() {
     companion object {
         const val ACTION_SET_SEEK_EXACT = "com.pdplayer.SET_SEEK_EXACT"
         const val EXTRA_EXACT = "exact"
+        const val ACTION_SET_DECODER_MODE = "com.pdplayer.SET_DECODER_MODE"
+        const val EXTRA_DECODER_MODE = "decoder_mode"
+        const val EXTRA_SEEK_POS_MS = "seek_pos_ms"
+        const val EXTRA_SHOULD_PLAY = "should_play"
+        const val EXTRA_REPREPARE = "reprepare"
     }
 }

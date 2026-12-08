@@ -578,6 +578,8 @@ class WifiTransferServer(
                 .replace("&", "&amp;")
                 .replace("<", "&lt;")
                 .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;")
             val sizeMb = "%.1f MB".format(item.sizeBytes / (1024.0 * 1024.0))
             "<li><a href=\"/media/$idx?token=$encToken\">$safeTitle</a> <span>($sizeMb)</span></li>"
         }.joinToString("\n")

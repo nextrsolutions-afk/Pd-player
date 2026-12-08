@@ -309,4 +309,28 @@ class WifiServerSecurityTest {
             tmpFile.delete()
         }
     }
+
+    @Test
+    fun `WifiTransferServer HTML escapes quotes and angle brackets in index page titles`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val (tmpFile, baseItem) = makeTempMedia(context, "wifi_xss_quote.mp4", "ABCDEF".toByteArray(Charsets.UTF_8))
+        val maliciousItem = baseItem.copy(
+            title = "<img src=\"x\" onerror='alert(1)'>",
+            displayName = "<img src=\"x\" onerror='alert(1)'>"
+        )
+
+        val server = WifiTransferServer(context)
+        server.start(listOf(maliciousItem), port = 0)
+        try {
+            val (port, token) = awaitServerStart(server)
+            val idxConn = URL("http://127.0.0.1:$port/?token=$token").openConnection() as HttpURLConnection
+            assertEquals(200, idxConn.responseCode)
+            val html = idxConn.inputStream.bufferedReader().readText()
+            assertTrue(html.contains("&lt;img src=&quot;x&quot; onerror=&#39;alert(1)&#39;&gt;"))
+            idxConn.disconnect()
+        } finally {
+            server.stop()
+            tmpFile.delete()
+        }
+    }
 }

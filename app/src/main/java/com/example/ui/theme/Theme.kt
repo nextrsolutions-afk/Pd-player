@@ -108,8 +108,8 @@ private val OceanicTealScheme = MidnightCinemaScheme.copy(
 private val DaylightScheme = lightColorScheme(
     primary = DaylightPrimary,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFBDE9FA),
-    onPrimaryContainer = Color(0xFF001F28),
+    primaryContainer = AccentCyanContainerLight,
+    onPrimaryContainer = Color(0xFF0C4A6E),
     secondary = DaylightSecondary,
     onSecondary = Color.White,
     secondaryContainer = DaylightSecondaryContainer,
@@ -151,7 +151,18 @@ fun PdPlayerTheme(
         PlayerThemeStyle.OCEANIC_TEAL -> OceanicTealScheme
         PlayerThemeStyle.DAYLIGHT_LIGHT -> DaylightScheme
     }
-    val accents = if (isDaylight) LightAccentPalette else DarkAccentPalette
+    val primaryPair = PdAccentPair(colorScheme.primary, colorScheme.primaryContainer)
+    val secondaryPair = PdAccentPair(colorScheme.secondary, colorScheme.secondaryContainer)
+    val tertiaryPair = PdAccentPair(colorScheme.tertiary, colorScheme.tertiaryContainer)
+    val accents = PdAccentPalette(
+        isDark = !isDaylight,
+        cyan = primaryPair,
+        violet = secondaryPair,
+        emerald = if (isDaylight) PdAccentPair(AccentEmeraldLight, AccentEmeraldContainerLight) else PdAccentPair(AccentEmeraldDark, AccentEmeraldContainerDark),
+        amber = if (isDaylight) PdAccentPair(AccentAmberLight, AccentAmberContainerLight) else PdAccentPair(AccentAmberDark, AccentAmberContainerDark),
+        coral = tertiaryPair,
+        sky = primaryPair
+    )
 
     CompositionLocalProvider(LocalPdAccents provides accents) {
         MaterialTheme(

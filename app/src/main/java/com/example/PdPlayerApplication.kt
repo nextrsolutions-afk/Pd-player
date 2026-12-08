@@ -317,10 +317,13 @@ private class MediaStoreThumbnailFetcher(
     private val options: Options
 ) : Fetcher {
 
-    override suspend fun fetch(): FetchResult {
+    override suspend fun fetch(): FetchResult? {
+        val targetW = (options.size.width as? coil.size.Dimension.Pixels)?.px?.coerceIn(128, 512) ?: 320
+        val targetH = (options.size.height as? coil.size.Dimension.Pixels)?.px?.coerceIn(128, 512) ?: 320
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val fastThumb = runCatching {
-                context.contentResolver.loadThumbnail(uri, Size(320, 320), null)
+                context.contentResolver.loadThumbnail(uri, Size(targetW, targetH), null)
             }.getOrNull()
             if (fastThumb != null) {
                 return DrawableResult(
@@ -341,8 +344,8 @@ private class MediaStoreThumbnailFetcher(
                     retriever.getScaledFrameAtTime(
                         0L,
                         MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                        320,
-                        320
+                        targetW,
+                        targetH
                     )
                 } else {
                     retriever.frameAtTime
@@ -357,18 +360,19 @@ private class MediaStoreThumbnailFetcher(
                     dataSource = CoilDataSource.DISK
                 )
             }
+            return null
         }
 
         val decoded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val source = ImageDecoder.createSource(context.contentResolver, uri)
             ImageDecoder.decodeDrawable(source) { decoder, _, _ ->
-                decoder.setTargetSize(320, 320)
+                decoder.setTargetSize(targetW, targetH)
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             }
         } else {
             val bmp = context.contentResolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream)
-            } ?: Bitmap.createBitmap(1, 1, Bitmap.Config.RGB_565)
+            } ?: return null
             BitmapDrawable(context.resources, bmp)
         }
         return DrawableResult(

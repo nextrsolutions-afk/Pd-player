@@ -265,4 +265,65 @@ class PdPlayerControllerTest {
 
         controller.release()
     }
+
+    @Test
+    fun `PdPlayerController delegates external decoder switch, enforces deterministic audioOnlyMode, and recovers empty player on retry`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dummyPlayer = ExoPlayer.Builder(context).build()
+        var hookMode: PdDecoderMode? = null
+        var hookPos: Long = -1L
+        var hookReprepare: Boolean? = null
+
+        val controller = PdPlayerController(
+            context = context,
+            externalPlayerProvider = { dummyPlayer },
+            onApplyExternalDecoderMode = { mode, pos, _, reprepare ->
+                hookMode = mode
+                hookPos = pos
+                hookReprepare = reprepare
+                true
+            }
+        )
+
+        val item = PdMediaItem(
+            id = 99L,
+            uri = Uri.parse("https://example.com/4k_clip.mp4"),
+            title = "4K Clip",
+            mediaType = PdMediaType.VIDEO,
+            durationMs = 60_000L
+        )
+        controller.playMedia(item, listOf(item), startPositionMs = 4_200L, audioOnly = true)
+        repeat(20) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            if (controller.activePlayerFlow.value != null && dummyPlayer.mediaItemCount > 0) return@repeat
+            kotlinx.coroutines.delay(20)
+        }
+
+        // Deterministic setAudioOnlyMode should be idempotent (never flip true/false unexpectedly)
+        assertTrue(controller.state.value.audioOnlyMode)
+        controller.setAudioOnlyMode(false)
+        assertFalse(controller.state.value.audioOnlyMode)
+        controller.setAudioOnlyMode(false)
+        assertFalse(controller.state.value.audioOnlyMode)
+
+        // Switching decoder invokes onApplyExternalDecoderMode hook cleanly
+        controller.setDecoderMode(PdDecoderMode.SOFTWARE)
+        assertEquals(PdDecoderMode.SOFTWARE, hookMode)
+        assertEquals(true, hookReprepare)
+        assertTrue(hookPos >= 0L)
+
+        // Clearing underlying ExoPlayer items and calling retry() rebuilds via playMedia instead of no-op prepare()
+        dummyPlayer.clearMediaItems()
+        assertEquals(0, dummyPlayer.mediaItemCount)
+        controller.retry()
+        repeat(20) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            if (dummyPlayer.mediaItemCount > 0) return@repeat
+            kotlinx.coroutines.delay(20)
+        }
+        assertTrue("retry() should re-populate cleared media items", dummyPlayer.mediaItemCount > 0)
+
+        controller.release()
+        dummyPlayer.release()
+    }
 }

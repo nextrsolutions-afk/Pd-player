@@ -200,32 +200,33 @@ fun HomeScreen(
                     }
                 }
 
+                val primaryPair = PdAccentPair(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surfaceVariant)
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     item {
-                        QuickActionPill("Files", Icons.Default.Folder, accents.sky, onNavigateFiles, "quick_files")
+                        QuickActionPill("Files", Icons.Default.Folder, primaryPair, onNavigateFiles, "quick_files")
                     }
                     item {
-                        QuickActionPill("Videos", Icons.Default.VideoLibrary, accents.cyan, onNavigateVideos, "quick_videos")
+                        QuickActionPill("Videos", Icons.Default.VideoLibrary, primaryPair, onNavigateVideos, "quick_videos")
                     }
                     item {
-                        QuickActionPill("Folders", Icons.Default.Folder, accents.amber, onNavigateFoldersList, "quick_folders")
+                        QuickActionPill("Folders", Icons.Default.Folder, primaryPair, onNavigateFoldersList, "quick_folders")
                     }
                     item {
-                        QuickActionPill("Playlists", Icons.AutoMirrored.Filled.PlaylistPlay, accents.emerald, onNavigatePlaylists, "quick_playlists")
+                        QuickActionPill("Playlists", Icons.AutoMirrored.Filled.PlaylistPlay, primaryPair, onNavigatePlaylists, "quick_playlists")
                     }
                     item {
-                        QuickActionPill("Favorites", Icons.Default.Favorite, accents.coral, onNavigateFavorites, "quick_favorites")
+                        QuickActionPill("Favorites", Icons.Default.Favorite, primaryPair, onNavigateFavorites, "quick_favorites")
                     }
                     item {
-                        QuickActionPill("Equalizer", Icons.Default.Equalizer, accents.violet, onNavigateEqualizer, "quick_eq")
+                        QuickActionPill("Equalizer", Icons.Default.Equalizer, primaryPair, onNavigateEqualizer, "quick_eq")
                     }
                     item {
                         QuickActionPill(
                             label = "Trash",
                             icon = Icons.Default.DeleteSweep,
-                            accentPair = PdAccentPair(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.errorContainer),
+                            accentPair = PdAccentPair(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.surfaceVariant),
                             onClick = onNavigateTrash,
                             tag = "quick_trash"
                         )
@@ -579,26 +580,18 @@ private fun QuickActionPill(
 ) {
     Surface(
         modifier = Modifier
-            .clip(RoundedCornerShape(16.dp))
-            .border(1.dp, accentPair.accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .testTag(tag),
-        color = accentPair.container.copy(alpha = 0.72f)
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(accentPair.accent.copy(alpha = 0.18f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, contentDescription = null, tint = accentPair.accent, modifier = Modifier.size(16.dp))
-            }
-            Spacer(Modifier.width(8.dp))
+            Icon(icon, contentDescription = null, tint = accentPair.accent, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(7.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
@@ -865,11 +858,10 @@ fun MusicScreen(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(accents.violet.container)
-                        .border(1.dp, accents.violet.accent.copy(alpha = 0.4f), RoundedCornerShape(10.dp)),
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.Equalizer, contentDescription = "Audio Equalizer", tint = accents.violet.accent, modifier = Modifier.size(19.dp))
+                    Icon(Icons.Default.Equalizer, contentDescription = "Audio Equalizer", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
                 }
             }
         }
@@ -890,8 +882,8 @@ fun MusicScreen(
                 FilledTonalButton(
                     onClick = onShuffleAll,
                     colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = accents.cyan.container,
-                        contentColor = accents.cyan.accent
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 ) {
                     Icon(Icons.Default.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -901,11 +893,11 @@ fun MusicScreen(
                 FilledTonalButton(
                     onClick = onOpenEqualizer,
                     colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = accents.violet.container,
-                        contentColor = accents.violet.accent
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurface
                     )
                 ) {
-                    Icon(Icons.Default.Equalizer, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Equalizer, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("EQ & Audio FX")
                 }
@@ -999,7 +991,7 @@ fun MusicScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(16.dp))
-                                    .border(1.dp, accents.violet.accent.copy(alpha = 0.24f), RoundedCornerShape(16.dp))
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
                                     .clickable {
                                         tracks.firstOrNull()?.let { onPlayAudio(it, tracks) }
                                     },
@@ -1011,17 +1003,17 @@ fun MusicScreen(
                                         modifier = Modifier
                                             .size(40.dp)
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(accents.violet.container),
+                                            .background(MaterialTheme.colorScheme.primaryContainer),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = accents.violet.accent)
+                                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
                                     }
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(artist, style = MaterialTheme.typography.titleMedium)
-                                        Text("${tracks.size} tracks", style = MaterialTheme.typography.bodySmall, color = accents.violet.accent)
+                                        Text("${tracks.size} tracks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    Icon(Icons.Default.PlayArrow, contentDescription = "Play artist", tint = accents.violet.accent)
+                                    Icon(Icons.Default.PlayArrow, contentDescription = "Play artist", tint = MaterialTheme.colorScheme.primary)
                                 }
                             }
                         }

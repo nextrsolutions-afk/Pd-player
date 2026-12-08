@@ -157,13 +157,12 @@ fun CompactSearchBar(
     testTag: String,
     modifier: Modifier = Modifier
 ) {
-    val accents = LocalPdAccents.current
     Surface(
         modifier = modifier
             .height(40.dp)
             .border(
                 width = 1.dp,
-                color = accents.cyan.accent.copy(alpha = 0.25f),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
                 shape = RoundedCornerShape(20.dp)
             ),
         shape = RoundedCornerShape(20.dp),
@@ -178,7 +177,7 @@ fun CompactSearchBar(
             Icon(
                 imageVector = Icons.Default.Search,
                 contentDescription = null,
-                tint = accents.cyan.accent,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp)
             )
             Spacer(Modifier.width(8.dp))
@@ -299,20 +298,19 @@ fun MediaThumbnail(
         }
 
         if (item.resolutionLabel.isNotBlank()) {
-            val resAccent = LocalPdAccents.current.emerald.accent
             Surface(
                 color = Color.Black.copy(alpha = 0.78f),
                 shape = RoundedCornerShape(6.dp),
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(4.dp)
-                    .border(0.75.dp, resAccent.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+                    .border(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
             ) {
                 Text(
                     text = item.resolutionLabel,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    color = resAccent,
+                    color = Color.White,
                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                 )
             }
@@ -349,8 +347,7 @@ fun MediaListItemRow(
     onMoreClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accents = LocalPdAccents.current
-    val typeAccent = if (item.mediaType == MediaType.AUDIO) accents.violet.accent else accents.cyan.accent
+    val selectedAccent = MaterialTheme.colorScheme.primary
     val containerColor = if (isSelected) {
         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
     } else {
@@ -363,7 +360,7 @@ fun MediaListItemRow(
             .clip(RoundedCornerShape(16.dp))
             .border(
                 width = if (isSelected) 1.5.dp else 1.dp,
-                color = if (isSelected) typeAccent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                color = if (isSelected) selectedAccent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                 shape = RoundedCornerShape(16.dp)
             )
             .combinedClickable(
@@ -575,16 +572,15 @@ fun MiniPlayerBar(
         (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
 
-    val accents = LocalPdAccents.current
     val isAudio = playbackState.audioOnlyMode || item.mediaType == MediaType.AUDIO
-    val barAccent = if (isAudio) accents.violet.accent else accents.cyan.accent
+    val barAccent = MaterialTheme.colorScheme.primary
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .clip(RoundedCornerShape(18.dp))
-            .border(1.dp, barAccent.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
             .clickable(onClick = onOpenPlayer)
             .testTag("mini_player_bar"),
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -601,11 +597,7 @@ fun MiniPlayerBar(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                listOf(accents.cyan.accent, accents.violet.accent)
-                            )
-                        ),
+                        .background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -613,7 +605,7 @@ fun MiniPlayerBar(
                             Icons.Default.MusicNote
                         } else Icons.Default.VideoFile,
                         contentDescription = null,
-                        tint = Color.White
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
                 Spacer(Modifier.width(10.dp))
@@ -666,14 +658,13 @@ fun PermissionOrEmptyCard(
     onOpenSingleFile: () -> Unit,
     onOpenSafFolder: () -> Unit
 ) {
-    val accents = LocalPdAccents.current
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(20.dp)
             .border(
                 width = 1.dp,
-                brush = Brush.linearGradient(listOf(accents.cyan.accent.copy(alpha = 0.4f), accents.violet.accent.copy(alpha = 0.4f))),
+                color = MaterialTheme.colorScheme.outlineVariant,
                 shape = RoundedCornerShape(20.dp)
             ),
         shape = RoundedCornerShape(20.dp),
@@ -687,17 +678,13 @@ fun PermissionOrEmptyCard(
                 modifier = Modifier
                     .size(64.dp)
                     .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(accents.cyan.container, accents.violet.container)
-                        )
-                    ),
+                    .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.FolderOpen,
                     contentDescription = null,
-                    tint = accents.cyan.accent,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.size(34.dp)
                 )
             }

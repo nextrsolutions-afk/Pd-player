@@ -104,12 +104,12 @@ fun StorageManagerScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, accents.cyan.accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp)),
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp)),
                     shape = RoundedCornerShape(16.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Icon(Icons.Default.SdStorage, contentDescription = null, tint = accents.cyan.accent)
+                            Icon(Icons.Default.SdStorage, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Text("Device Storage (StatFs)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         }
                         LinearProgressIndicator(
@@ -142,13 +142,13 @@ fun StorageManagerScreen(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
-                        StorageMetricRow("Thumbnails & Scene Previews", breakdown.thumbnailsBytes, accents.cyan.accent)
-                        StorageMetricRow("Shared Media Staging Cache", breakdown.sharedCacheBytes, accents.violet.accent)
+                        StorageMetricRow("Thumbnails & Scene Previews", breakdown.thumbnailsBytes, MaterialTheme.colorScheme.primary)
+                        StorageMetricRow("Shared Media Staging Cache", breakdown.sharedCacheBytes, MaterialTheme.colorScheme.secondary)
                         StorageMetricRow("Temporary & Subtitle Caches", breakdown.tempCacheBytes, accents.amber.accent)
                         StorageMetricRow("Recently Deleted (Trash)", breakdown.trashBytes, MaterialTheme.colorScheme.error)
                         StorageMetricRow("Encrypted Local Backups", breakdown.backupsBytes, accents.emerald.accent)
-                        StorageMetricRow("Private Vault (Encrypted Total Only)", breakdown.vaultBytes, accents.coral.accent, icon = Icons.Default.Lock)
-                        StorageMetricRow("Library & History Database", breakdown.databaseBytes, MaterialTheme.colorScheme.primary)
+                        StorageMetricRow("Private Vault (Encrypted Total Only)", breakdown.vaultBytes, MaterialTheme.colorScheme.tertiary, icon = Icons.Default.Lock)
+                        StorageMetricRow("Library & History Database", breakdown.databaseBytes, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
 
                         if (breakdown.isOverCacheLimit) {
                             Text(

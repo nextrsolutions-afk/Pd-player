@@ -155,7 +155,7 @@ fun EqualizerScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, accents.cyan.accent.copy(alpha = 0.28f), RoundedCornerShape(16.dp)),
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp)),
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
@@ -163,7 +163,7 @@ fun EqualizerScreen(
                         modifier = Modifier.fillMaxWidth().padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text("Active Audio Stream", style = MaterialTheme.typography.labelLarge, color = accents.cyan.accent)
+                        Text("Active Audio Stream", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                         playbackState?.currentItem?.let { current ->
                             Text(
                                 text = current.title,
@@ -203,7 +203,7 @@ fun EqualizerScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, accents.violet.accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp)),
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp)),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
             ) {
@@ -274,18 +274,11 @@ fun EqualizerScreen(
 
             // Band Sliders
             Text("Graphic Equalizer Bands", style = MaterialTheme.typography.titleMedium)
-            val bandColors = listOf(
-                accents.cyan.accent,
-                accents.sky.accent,
-                accents.emerald.accent,
-                accents.amber.accent,
-                accents.violet.accent
-            )
+            val bandAccent = MaterialTheme.colorScheme.primary
             val minMb = capabilities.minBandLevelMb.toFloat()
             val maxMb = capabilities.maxBandLevelMb.toFloat()
             val count = minOf(capabilities.numberOfBands, 5)
             for (i in 0 until count) {
-                val bandAccent = bandColors[i % bandColors.size]
                 val freqHz = capabilities.bandCenterFreqsHz.getOrElse(i) { 1000 }
                 val freqLabel = if (freqHz >= 1000) "${freqHz / 1000} kHz" else "$freqHz Hz"
                 val level = config.bandLevelsMb.getOrElse(i) { 0 }
