@@ -103,6 +103,7 @@ class PdPlayerController(
     // Track decoder modes already attempted per media URI to avoid retry loops while
     // allowing a second decoder path when the first fallback also fails.
     private val decoderModesAttemptedByUri = mutableMapOf<String, MutableSet<PdDecoderMode>>()
+    private var autoSwFallbackAttemptedForUri: String? = null
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
