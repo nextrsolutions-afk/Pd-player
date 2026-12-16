@@ -100,7 +100,9 @@ class PdPlayerController(
     private var exactSeekApplied: Boolean = false
     private var isReleased = false
 
-    private var autoSwFallbackAttemptedForUri: String? = null
+    // Track decoder modes already attempted per media URI to avoid retry loops while
+    // allowing a second decoder path when the first fallback also fails.
+    private val decoderModesAttemptedByUri = mutableMapOf<String, MutableSet<PdDecoderMode>>()
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -155,6 +157,9 @@ class PdPlayerController(
             val idx = managedPlayer?.currentMediaItemIndex ?: 0
             val queueItem = _state.value.queue.getOrNull(idx)
             autoSwFallbackAttemptedForUri = null
+            mediaItem?.localConfiguration?.uri?.toString()?.let { uri ->
+                decoderModesAttemptedByUri[uri] = mutableSetOf(activeDecoderMode)
+            }
             _state.update {
                 it.copy(
                     currentIndex = idx,
@@ -197,14 +202,23 @@ class PdPlayerController(
                 error.errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED ||
                 error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
                 error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
-            if (isDecoderError &&
-                activeDecoderMode != PdDecoderMode.SOFTWARE &&
-                currentUri != null &&
-                autoSwFallbackAttemptedForUri != currentUri
-            ) {
-                autoSwFallbackAttemptedForUri = currentUri
-                setDecoderMode(PdDecoderMode.SOFTWARE)
-                return
+            if (isDecoderError && currentUri != null) {
+                val attempted = decoderModesAttemptedByUri.getOrPut(currentUri) {
+                    mutableSetOf(activeDecoderMode)
+                }
+                attempted += activeDecoderMode
+                val fallbackMode = when (activeDecoderMode) {
+                    PdDecoderMode.AUTO -> listOf(PdDecoderMode.SOFTWARE, PdDecoderMode.HARDWARE)
+                        .firstOrNull { it !in attempted }
+                    PdDecoderMode.SOFTWARE -> PdDecoderMode.HARDWARE.takeIf { it !in attempted }
+                    PdDecoderMode.HARDWARE -> PdDecoderMode.SOFTWARE.takeIf { it !in attempted }
+                }
+                if (fallbackMode != null) {
+                    attempted += fallbackMode
+                    autoSwFallbackAttemptedForUri = currentUri
+                    setDecoderMode(fallbackMode)
+                    return
+                }
             }
             val mapped = mapPlaybackError(error)
             _state.update {
@@ -494,6 +508,7 @@ class PdPlayerController(
         if (isReleased) return
         playMediaJob?.cancel()
         autoSwFallbackAttemptedForUri = null
+        decoderModesAttemptedByUri.clear()
         val fullQueue = if (queue.isEmpty()) listOf(item) else queue
         val fullStartIdx = fullQueue.indexOfFirst { it.uri == item.uri }.coerceAtLeast(0)
         val (effectiveQueue, startIdx) = windowQueueForIpc(fullQueue, fullStartIdx)
@@ -860,6 +875,9 @@ class PdPlayerController(
 
     fun setDecoderMode(mode: PdDecoderMode) {
         activeDecoderMode = mode
+        _state.value.currentItem?.uri?.toString()?.let { uri ->
+            decoderModesAttemptedByUri.getOrPut(uri) { mutableSetOf() }.add(mode)
+        }
         resetDecoderTelemetrySwitching()
         val hadError = _state.value.error != null
         val savedPos = _state.value.positionMs.coerceAtLeast(0L)
