@@ -161,79 +161,43 @@ fun HomeScreen(
     }
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 156.dp),
+        columns = GridCells.Adaptive(minSize = 136.dp),
         modifier = Modifier
             .fillMaxSize()
             .testTag("home_screen"),
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 88.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Minimal top actions + quick navigation pills (leaves maximum open space for media)
+        // Compact navigation only. Device media is already scanned; do not show duplicate
+        // Open File / Open Folder actions on the Home library.
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onOpenFile,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("home_open_file_button")
-                    ) {
-                        Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Open File", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    OutlinedButton(
-                        onClick = onOpenSafFolder,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("home_open_folder_button")
-                    ) {
-                        Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Open Folder", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-
-                val primaryPair = PdAccentPair(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surfaceVariant)
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    item {
-                        QuickActionPill("Files", Icons.Default.Folder, primaryPair, onNavigateFiles, "quick_files")
-                    }
-                    item {
-                        QuickActionPill("Videos", Icons.Default.VideoLibrary, primaryPair, onNavigateVideos, "quick_videos")
-                    }
-                    item {
-                        QuickActionPill("Folders", Icons.Default.Folder, primaryPair, onNavigateFoldersList, "quick_folders")
-                    }
-                    item {
-                        QuickActionPill("Playlists", Icons.AutoMirrored.Filled.PlaylistPlay, primaryPair, onNavigatePlaylists, "quick_playlists")
-                    }
-                    item {
-                        QuickActionPill("Favorites", Icons.Default.Favorite, primaryPair, onNavigateFavorites, "quick_favorites")
-                    }
-                    item {
-                        QuickActionPill("Equalizer", Icons.Default.Equalizer, primaryPair, onNavigateEqualizer, "quick_eq")
-                    }
-                    item {
-                        QuickActionPill(
-                            label = "Trash",
-                            icon = Icons.Default.DeleteSweep,
-                            accentPair = PdAccentPair(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.surfaceVariant),
-                            onClick = onNavigateTrash,
-                            tag = "quick_trash"
-                        )
-                    }
+            val primaryPair = PdAccentPair(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surfaceVariant)
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(horizontal = 2.dp)
+            ) {
+                item { QuickActionPill("Videos", Icons.Default.VideoLibrary, primaryPair, onNavigateVideos, "quick_videos") }
+                item { QuickActionPill("Images", Icons.Default.Folder, primaryPair, onNavigateFiles, "quick_images") }
+                item { QuickActionPill("Music", Icons.Default.MusicNote, primaryPair, onNavigateMusic, "quick_music") }
+                item { QuickActionPill("Files", Icons.Default.Folder, primaryPair, onNavigateFiles, "quick_files") }
+                item { QuickActionPill("Folders", Icons.Default.Folder, primaryPair, onNavigateFoldersList, "quick_folders") }
+                item { QuickActionPill("Playlists", Icons.AutoMirrored.Filled.PlaylistPlay, primaryPair, onNavigatePlaylists, "quick_playlists") }
+                item { QuickActionPill("Favorites", Icons.Default.Favorite, primaryPair, onNavigateFavorites, "quick_favorites") }
+                item { QuickActionPill("Equalizer", Icons.Default.Equalizer, primaryPair, onNavigateEqualizer, "quick_eq") }
+                item {
+                    QuickActionPill(
+                        label = "Trash",
+                        icon = Icons.Default.DeleteSweep,
+                        accentPair = PdAccentPair(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.surfaceVariant),
+                        onClick = onNavigateTrash,
+                        tag = "quick_trash"
+                    )
                 }
             }
         }
+
+
 
         if (!hasPermission && videos.isEmpty() && audios.isEmpty() && pickedPhotos.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -658,7 +622,7 @@ fun VideosScreen(
     Column(modifier = Modifier.fillMaxSize().testTag("videos_screen")) {
         // Compact Search & Action Header
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -704,7 +668,7 @@ fun VideosScreen(
 
         if (categoryCounts.size > 1 || selectedCategory != MediaCategory.ALL) {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.testTag("video_category_row")
             ) {
@@ -735,8 +699,8 @@ fun VideosScreen(
             )
         } else if (preferences.viewLayoutMode == ViewLayoutMode.LIST) {
             LazyColumn(
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 100.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 88.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(videos, key = { it.uri.toString() }) { item ->
                     val uriStr = item.uri.toString()
@@ -755,10 +719,10 @@ fun VideosScreen(
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 164.dp),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 100.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                columns = GridCells.Adaptive(minSize = 140.dp),
+                contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 88.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(videos, key = { it.uri.toString() }) { item ->
                     val uriStr = item.uri.toString()

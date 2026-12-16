@@ -375,9 +375,11 @@ class MediaAndDatabaseRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("home_screen").assertIsDisplayed()
 
-        // Home and TopAppBar expose public actions only — no Vault promo, lock icon, quick_vault, or old Wi-Fi icon
-        composeRule.onNodeWithTag("home_open_file_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("home_open_folder_button").assertIsDisplayed()
+        // The device library is already scanned, so Home must not show duplicate manual import actions.
+        composeRule.onNodeWithTag("home_open_file_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("home_open_folder_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("quick_videos").assertExists()
+        composeRule.onNodeWithTag("quick_images").assertExists()
         composeRule.onNodeWithTag("topbar_settings_button").assertIsDisplayed()
         composeRule.onNodeWithTag("topbar_network_button").assertDoesNotExist()
         composeRule.onNodeWithTag("home_vault_button").assertDoesNotExist()
