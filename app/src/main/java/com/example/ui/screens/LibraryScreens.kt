@@ -197,40 +197,7 @@ fun HomeScreen(
             }
         }
 
-                val primaryPair = PdAccentPair(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surfaceVariant)
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    item {
-                        QuickActionPill("Files", Icons.Default.Folder, primaryPair, onNavigateFiles, "quick_files")
-                    }
-                    item {
-                        QuickActionPill("Videos", Icons.Default.VideoLibrary, primaryPair, onNavigateVideos, "quick_videos")
-                    }
-                    item {
-                        QuickActionPill("Folders", Icons.Default.Folder, primaryPair, onNavigateFoldersList, "quick_folders")
-                    }
-                    item {
-                        QuickActionPill("Playlists", Icons.AutoMirrored.Filled.PlaylistPlay, primaryPair, onNavigatePlaylists, "quick_playlists")
-                    }
-                    item {
-                        QuickActionPill("Favorites", Icons.Default.Favorite, primaryPair, onNavigateFavorites, "quick_favorites")
-                    }
-                    item {
-                        QuickActionPill("Equalizer", Icons.Default.Equalizer, primaryPair, onNavigateEqualizer, "quick_eq")
-                    }
-                    item {
-                        QuickActionPill(
-                            label = "Trash",
-                            icon = Icons.Default.DeleteSweep,
-                            accentPair = PdAccentPair(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.surfaceVariant),
-                            onClick = onNavigateTrash,
-                            tag = "quick_trash"
-                        )
-                    }
-                }
-            }
-        }
+
 
         if (!hasPermission && videos.isEmpty() && audios.isEmpty() && pickedPhotos.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
